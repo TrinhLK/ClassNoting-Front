@@ -1,4 +1,9 @@
 // app/api/gemini/route.ts
+import { resolveSpeakerNames } from "@/app/lib/resolve-speaker-names";
+import { updateSummaryStage } from "@/app/lib/summary-progress-server";
+import type { SummaryStage } from "@/app/lib/summary-progress";
+import { validWordSlots, validateWordEdits, wordFillPrompt, wordParagraphPrompt } from "@/app/lib/docx/wordFillPrompt";
+import { WORD_PLAN_RESPONSE_FORMAT, validateParagraphPlan } from "@/app/lib/docx/paragraphPlan";
 import { NextResponse } from "next/server";
 import { checkRateLimit } from "@/app/lib/rate-limit";
 import { stripCjk, stripEvidenceReferences, stripThinking } from "@/app/lib/text";
@@ -17,6 +22,8 @@ const MODELS = {
   fill_placeholders: "gemini-3.7-flash",
   detect_fill: "gemini-3.7-flash",
   extract_json: "gemini-3.7-flash",
+  speaker_names: "gemini-3.7-flash",
+  docx_fill: "gemini-3.7-flash",
 };
 const DEFAULT_MODEL = "gemini-3.7-flash";
 const FALLBACK_MODELS = ["gemini-3.6-flash"];
@@ -54,6 +61,7 @@ async function generateWithRetry(prompt: string, model: string, mode: string, se
     logDiagnostic("attempt_start", diagnostic, metadata);
     try {
       const response = await fetch(`${BASE_URL}/chat/completions`, {
+        ...(mode === 'docx_fill' ? {signal:AbortSignal.timeout(60000)} : {}),
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -63,6 +71,7 @@ async function generateWithRetry(prompt: string, model: string, mode: string, se
           model: model,
           messages: [{ role: "user", content: prompt }],
           max_tokens: 32768,
+          ...(mode === 'docx_fill' ? {reasoning_effort:'low',response_format:WORD_PLAN_RESPONSE_FORMAT} : {}),
         }),
       });
       logDiagnostic("headers", diagnostic, { ...metadata, status: response.status, headersMs: performance.now() - startedAt });
@@ -89,7 +98,7 @@ async function generateWithRetry(prompt: string, model: string, mode: string, se
       const data = await response.json();
       logDiagnostic("body_complete", diagnostic, { ...metadata, status: response.status, durationMs: performance.now() - startedAt });
       const message = data.choices?.[0]?.message;
-      const raw = (message?.content || message?.reasoning_content || "").trim();
+      const raw = (message?.content || "").trim();
       const content = stripThinking(raw);
       if (content) {
         logDiagnostic("attempt_success", diagnostic, {
@@ -132,11 +141,12 @@ async function generateWithFallback(prompt: string, models: string[], mode: stri
   let lastError: unknown;
   for (const [index, model] of models.entries()) {
     try {
-      const content = await generateWithRetry(prompt, model, mode, sessionId, diagnostic, apiKey);
+      const content = await generateWithRetry(prompt, model, mode, sessionId, diagnostic, apiKey, mode === 'docx_fill' ? 1 : 3);
       logDiagnostic("pipeline_complete", diagnostic, { outcome: "success", requestedModel: model, durationMs: performance.now() - startedAt });
       return content;
     } catch (error) {
       lastError = error;
+      if (mode === 'docx_fill' && [401,403].includes((error as {status?:number}).status||0)) break;
       const fallback = models[index + 1];
       if (fallback) {
         logDiagnostic("fallback", diagnostic, { requestedModel: model, fallbackModel: fallback });
@@ -156,8 +166,9 @@ export async function POST(req: Request) {
   }
 
   let access: Awaited<ReturnType<typeof authorizeAiUsage>> | undefined;
+  let reportStage: (stage: SummaryStage) => Promise<void> = async () => {};
   try {
-    const { text, mode, sessionId, aiMeeting, dateContext, previousSummary, departments, teams, question, history, templateStructure, meetingObjectives, placeholders, context, duration, createdAt } = await req.json();
+    let { text, mode, sessionId, aiMeeting, dateContext, previousSummary, departments, teams, question, history, templateStructure, meetingObjectives, placeholders, context, duration, createdAt, wordSlots, summaryOperationId, wordPlanVersion } = await req.json();
     if (templateStructure !== undefined && (typeof templateStructure !== "string" || templateStructure.length > 100_000)) {
       return NextResponse.json({ error: "Mẫu biên bản không hợp lệ hoặc quá dài." }, { status: 400 });
     }
@@ -175,11 +186,21 @@ export async function POST(req: Request) {
     if (!Object.prototype.hasOwnProperty.call(MODELS, mode)) {
       return NextResponse.json({ error: "Chế độ AI không hợp lệ." }, { status: 400 });
     }
+    if (mode === "docx_fill" && (!validWordSlots(wordSlots) || typeof text !== "string" || text.length > 200000)) {
+      return NextResponse.json({ error: "Mẫu Word hoặc nội dung biên bản không hợp lệ." }, { status: 400 });
+    }
     const auth = await verifyExtensionAuth(req);
     if (auth instanceof NextResponse) return auth;
     const inferredMeeting = sessionId.startsWith("summary-") || sessionId.startsWith("tasks-")
       ? { kind: "meeting", id: sessionId.replace(/^(summary|tasks)-/, "") } : undefined;
     access = await authorizeAiUsage(auth.uid, aiMeeting || inferredMeeting, requestId);
+    if (mode === 'full' && inferredMeeting && typeof summaryOperationId === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(summaryOperationId)) {
+      reportStage = async stage => {
+        try { await updateSummaryStage(inferredMeeting.id, auth.uid, summaryOperationId, stage); }
+        catch { console.warn('[gemini]', {event:'progress_update_failed',requestId}); }
+      };
+      await reportStage('naming');
+    }
     const complete = async (summary: string) => {
       await access!.finish(true);
       return NextResponse.json({ summary });
@@ -191,6 +212,25 @@ export async function POST(req: Request) {
       : [primaryModel];
 
     let prompt = "";
+
+    if (mode === "docx_fill") {
+      const plan = wordPlanVersion === 2;
+      const raw = await generateWithFallback(plan ? wordParagraphPrompt(text, wordSlots) : wordFillPrompt(text, wordSlots), chosenModels, plan ? 'docx_fill' : 'docx_fill_legacy', sessionId, requestId, access.apiKey);
+      let edits;
+      try { edits = plan ? validateParagraphPlan(parseAiJson(raw, mode, "object"),wordSlots) : validateWordEdits(parseAiJson(raw, mode, "array"), wordSlots); }
+      catch { throw new AiAccountError('WORD_FILL_INVALID','AI chưa trả nội dung khớp mẫu Word. Biên bản vẫn được giữ; bạn có thể thử tải Word lại.',422); }
+      return await complete(JSON.stringify(edits));
+    }
+
+    if (mode === "speaker_names") {
+      if (aiMeeting?.kind !== "meeting" || typeof aiMeeting.id !== "string") {
+        await access.finish(false);
+        return NextResponse.json({ error: "Thiếu cuộc họp cần xác định người nói" }, { status: 400 });
+      }
+      await resolveSpeakerNames(aiMeeting.id, auth.uid, "", prompt =>
+        generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access!.apiKey));
+      return await complete("Đã đối chiếu tên người nói từ hội thoại");
+    }
 
     if (mode === "extract_json") {
       const deptListStr = departments?.join(", ") || "";
@@ -374,6 +414,10 @@ export async function POST(req: Request) {
       4. Sử dụng format Markdown cho câu trả lời dễ đọc (bold, list...).
       `;
     } else {
+      if (inferredMeeting) {
+        text = await resolveSpeakerNames(inferredMeeting.id, auth.uid, text, prompt =>
+          generateWithFallback(prompt, chosenModels, mode, `${sessionId.slice(0, 110)}-speakers`, requestId, access!.apiKey));
+      }
       const structureInstruction = templateStructure || `
       # BIÊN BẢN TÓM TẮT CUỘC HỌP
 
@@ -462,6 +506,7 @@ export async function POST(req: Request) {
       3. Kiểm tra số liệu, đơn vị và mốc thời gian trực tiếp với transcript; nếu không rõ, ghi là chưa xác định.
 
       XÁC ĐỊNH NGƯỜI NÓI TRƯỚC KHI VIẾT (KHÔNG IN BẢNG SUY LUẬN):
+      - Tên trong nhãn lượt nói đã được đối chiếu trước bước viết biên bản. Giữ nhất quán các tên đó; không tự đổi tên hoặc gộp các nhóm giọng. Với nhãn còn là Người nói x, giữ nhãn nếu thiếu căn cứ chắc chắn, không tạo một danh tính mới chỉ để lấp chỗ trống.
       - Đọc các lượt theo thời gian, xác định riêng người phát biểu, người được gọi, người được nhắc đến và người được giao việc. Ưu tiên tên đã xác nhận và lời tự giới thiệu rõ ràng.
       - Dùng lời gọi kèm lượt đáp trực tiếp, đúng nội dung và liền mạch để gán tên cho người đáp nếu ngữ cảnh đủ rõ. Ví dụ, sau “Chị Lan, phần báo cáo đã xong chưa?”, câu “Tôi đã gửi báo cáo sáng nay” từ một lượt khác có thể là của Lan nếu các lượt xung quanh xác nhận. Tên Lan trong câu hỏi là người được gọi.
       - Kiểm tra đối chiếu ở các mốc khác trước khi dùng tên cho nhiều lượt. Nhãn giọng tự động có thể tách một người thành nhiều nhóm hoặc trộn hai người. Chỉ mở rộng gán tên khi bằng chứng nhất quán. Nếu có người chen lời, nhiều người có thể đáp hoặc bằng chứng mâu thuẫn, giữ nhãn gốc hoặc ghi “Chưa xác định”.
@@ -507,11 +552,14 @@ export async function POST(req: Request) {
       `;
     }
 
+    await reportStage('generating');
     const generated = stripCjk(await generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access.apiKey));
     const summary = mode === "full" ? stripEvidenceReferences(generated) : generated;
+    await reportStage('saving');
     return await complete(summary);
 
   } catch (error: any) {
+    await reportStage('failed');
     try { await access?.finish(false); } catch { /* Lease expires if Firestore is unavailable. */ }
     console.error("[gemini]", { event: "route_failure", requestId });
     if (error instanceof AiAccountError) {

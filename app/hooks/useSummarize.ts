@@ -1,5 +1,6 @@
 "use client";
 import { useCallback } from "react";
+import type { MeetingTemplate } from "../lib/templates";
 import { Meeting, updateMeetingProcess } from "../lib/db";
 import { MEETING_STATUS } from "../lib/constants";
 import { uploadAudioToFirebase, requestSummary } from "../lib/api";
@@ -8,6 +9,9 @@ import { useGlobalUI } from "../context/GlobalUIProvider";
 import { meetingAiSessionId } from "../lib/ai-session";
 import { deleteFieldValue } from "../lib/utils/firestore";
 
+// Shared across hook instances/remounts in this tab while a report is in flight.
+const activeSummaries = new Set<string>();
+
 export function useSummarize(onRefresh?: () => void) {
   const { user } = useAuth();
   const { toast } = useGlobalUI();
@@ -15,10 +19,23 @@ export function useSummarize(onRefresh?: () => void) {
   return useCallback(async (
     meeting: Meeting,
     transcriptText: string,
-    templateStructure?: string
+    templateStructure?: string,
+    wordTemplate?: MeetingTemplate
   ) => {
+    const operationKey = `${user?.uid}:${meeting.id}`;
+    if (activeSummaries.has(operationKey)) {
+      toast.info("Đang tóm tắt cuộc họp này. Vui lòng đợi kết quả.");
+      return;
+    }
+    activeSummaries.add(operationKey);
+    try {
     const isDraft = meeting.status === MEETING_STATUS.DRAFT;
     const meetingId = meeting.id;
+    const operationId = crypto.randomUUID();
+    const startedAt = Date.now();
+    const progress = (stage: import('../lib/summary-progress').SummaryStage) => ({
+      operationId, stage, startedAt, updatedAt: Date.now(), templateName: wordTemplate?.name || 'Họp Tổng Quát (Mặc định)',
+    });
 
     if (isDraft) {
       toast.info("Đang đồng bộ bản nháp lên Cloud trước khi tóm tắt...");
@@ -37,6 +54,7 @@ export function useSummarize(onRefresh?: () => void) {
             ...draftFull.meta,
             audioUrl: url,
             status: MEETING_STATUS.SUMMARIZING,
+            summaryProgress: progress('preparing'),
             jobId: undefined,
           };
           const { saveMeeting } = await import("../lib/db");
@@ -47,7 +65,7 @@ export function useSummarize(onRefresh?: () => void) {
         return;
       }
     } else {
-      await updateMeetingProcess(meetingId, { status: MEETING_STATUS.SUMMARIZING });
+      await updateMeetingProcess(meetingId, { status: MEETING_STATUS.SUMMARIZING, summaryProgress: progress('preparing') });
     }
 
     onRefresh?.();
@@ -59,12 +77,18 @@ export function useSummarize(onRefresh?: () => void) {
         templateStructure,
         meeting.objectives,
         meeting.createdAt,
-        meeting.duration
+        meeting.duration,
+        operationId
       );
 
+      await updateMeetingProcess(meetingId, { summaryProgress: progress('saving') });
       await updateMeetingProcess(meetingId, {
         status: MEETING_STATUS.COMPLETED,
+        summaryProgress: progress('completed'),
         summary: summary,
+        summaryWordTemplate: wordTemplate?.wordSource || deleteFieldValue(),
+        summaryDocx: deleteFieldValue(),
+        summaryNeedsReview: false,
         errorMessage: deleteFieldValue<string>(),
       });
 
@@ -79,6 +103,10 @@ export function useSummarize(onRefresh?: () => void) {
 
       toast.success(`Đã tóm tắt xong cuộc họp!`);
     } catch (error: any) {
+      if (error.code === "AI_MEETING_BUSY" || error.status === 409) {
+        toast.info(error.message || "Cuộc họp đang được xử lý. Vui lòng đợi kết quả.");
+        return;
+      }
       console.error("[summarize] failed:", {
         meetingId,
         status: error.status,
@@ -91,6 +119,7 @@ export function useSummarize(onRefresh?: () => void) {
         status: !isDraft && meeting.summary?.trim() ? MEETING_STATUS.COMPLETED
           : [402, 409].includes(error.status) && !isDraft ? meeting.status : MEETING_STATUS.FAILED,
         errorMessage: error.message,
+        summaryProgress: progress('failed'),
       });
 
       let userMessage: string;
@@ -110,6 +139,9 @@ export function useSummarize(onRefresh?: () => void) {
       toast.error(userMessage);
     } finally {
       onRefresh?.();
+    }
+    } finally {
+      activeSummaries.delete(operationKey);
     }
   }, [user, toast, onRefresh]);
 }

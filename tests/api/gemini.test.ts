@@ -3,7 +3,7 @@ import { makeRequest as makeBaseRequest } from "@/tests/helpers/fixtures";
 import { meetingTemplateInstruction, DEFAULT_TEMPLATES } from "@/app/lib/templates";
 
 const makeRequest = (body: Record<string, unknown>, options?: Parameters<typeof makeBaseRequest>[1]) =>
-  makeBaseRequest({ sessionId: "test-conversation", ...body }, options);
+  makeBaseRequest({ sessionId: "test-conversation", ...body }, { ip: crypto.randomUUID(), ...options });
 
 vi.mock("@/app/lib/rate-limit", async () => {
   const actual = await vi.importActual<typeof import("@/app/lib/rate-limit")>(
@@ -19,8 +19,14 @@ vi.mock("@/app/lib/ai-account", async () => {
 });
 
 const fetchMock = vi.fn();
+const naming = vi.hoisted(() => ({ resolve: vi.fn() }));
+const progressUpdates = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/app/lib/summary-progress-server", () => ({ updateSummaryStage: progressUpdates }));
+vi.mock("@/app/lib/resolve-speaker-names", () => ({ resolveSpeakerNames: naming.resolve }));
 
 beforeEach(() => {
+  progressUpdates.mockClear();
+  naming.resolve.mockReset().mockImplementation(async (_id, _uid, text) => text);
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
   // Route đọc GOOGLE_AI_API_KEY lúc import module — phải set trước import động
@@ -34,12 +40,66 @@ describe("POST /api/gemini — retry + validate (bug unknown, test logic mới)"
     POST = (await import("@/app/api/gemini/route")).POST;
   });
 
+  it("resolves and persists names before summarizing an existing meeting", async () => {
+    naming.resolve.mockResolvedValue("[00:03] [Lan]: Báo cáo đã xong.");
+    fetchMock.mockResolvedValue({ok:true,json:async()=>({choices:[{message:{content:"Biên bản"}}]})});
+    const res = await POST(makeRequest({mode:"full", sessionId:"summary-old-meeting", text:"[00:03] [Người nói 2]: Báo cáo đã xong."}));
+    expect(res.status).toBe(200);
+    expect(naming.resolve).toHaveBeenCalledWith("old-meeting", "test-user", expect.any(String), expect.any(Function));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).messages[0].content).toContain("[Lan]: Báo cáo đã xong.");
+  });
+  it("publishes real process stages for the requested report operation", async () => {
+    fetchMock.mockImplementation(async () => {
+      expect(progressUpdates.mock.calls.at(-1)?.[3]).toBe('generating');
+      return {ok:true,json:async()=>({choices:[{message:{content:'Biên bản'}}]})};
+    });
+    const res = await POST(makeRequest({mode:'full',sessionId:'summary-old-meeting',text:'Transcript',summaryOperationId:'report-1'}));
+    expect(res.status).toBe(200);
+    expect(progressUpdates.mock.calls.map(call=>call[3])).toEqual(['naming','generating','saving']);
+    expect(progressUpdates.mock.calls[0].slice(0,3)).toEqual(['old-meeting','test-user','report-1']);
+  });
+
+  it("supports naming saved recordings without generating an extra summary", async () => {
+    const res = await POST(makeRequest({mode:"speaker_names", text:"Đối chiếu tên", aiMeeting:{kind:"meeting",id:"saved-meeting"}}));
+    expect(res.status).toBe(200);
+    expect(naming.resolve).toHaveBeenCalledWith("saved-meeting", "test-user", "", expect.any(Function));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("trả 400 khi thiếu text", async () => {
     const req = makeRequest({ mode: "full" });
     const res = await POST(req);
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.error).toContain("text");
+  });
+
+  it("fills Word through grounded text edits rather than generating formatted Markdown", async () => {
+    fetchMock.mockResolvedValue({ok:true,json:async()=>({choices:[{message:{content:'[{"id":"p0","find":"Lan","text":"Chi"}]'}}]})});
+    const res=await POST(makeRequest({mode:"docx_fill",text:"Học viên Chi",wordSlots:[{id:"p0",text:"Học viên Lan"}],aiMeeting:{kind:"meeting",id:"meeting-1"}}));
+    expect(res.status).toBe(200);
+    expect(JSON.parse((await res.json()).summary)).toEqual([{id:"p0",find:"Lan",text:"Chi"}]);
+    const prompt=JSON.parse(fetchMock.mock.calls[0][1].body).messages[0].content;
+    expect(prompt).toContain("FILE WORD GỐC");expect(prompt).toContain("không Markdown");
+  });
+
+  it("rejects oversized or duplicate Word slots before invoking the model", async () => {
+    const res=await POST(makeRequest({mode:"docx_fill",text:"Report",wordSlots:[{id:"p0",text:"A"},{id:"p0",text:"B"}]}));
+    expect(res.status).toBe(400);expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('fills paragraph plans with constrained JSON and leaves exact text matching to code',async()=>{
+    fetchMock.mockResolvedValue({ok:true,json:async()=>({choices:[{message:{content:'{"edits":[{"id":"p0","text":"Học viên Chi"}]}'}}]})});
+    const res=await POST(makeRequest({mode:'docx_fill',wordPlanVersion:2,text:'Học viên Chi',wordSlots:[{id:'p0',text:'Học viên Lan'}],aiMeeting:{kind:'meeting',id:'meeting-1'}}));
+    expect(res.status).toBe(200);
+    expect(JSON.parse((await res.json()).summary)).toEqual([{id:'p0',text:'Học viên Chi'}]);
+    const body=JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.reasoning_effort).toBe('low');expect(body.response_format.type).toBe('json_schema');
+    expect(body.messages[0].content).toContain('không trả find, offset');
+  });
+  it('reports invalid Word plan data explicitly instead of a generic provider outage',async()=>{
+    fetchMock.mockResolvedValue({ok:true,json:async()=>({choices:[{message:{content:'{"edits":[{"id":"p99","text":"Chi"}]}'}}]})});
+    const res=await POST(makeRequest({mode:'docx_fill',wordPlanVersion:2,text:'Report',wordSlots:[{id:'p0',text:'Lan'}]}));
+    expect(res.status).toBe(422);expect((await res.json()).code).toBe('WORD_FILL_INVALID');
   });
 
   it.each(["outline", "example", "auto"] as const)("sends %s template semantics without treating example facts as current evidence", async sourceMode => {
