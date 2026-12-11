@@ -114,10 +114,12 @@
       try {
         const tiles = allMatches(["[data-participant-id]"]);
         for (const t of tiles) {
+          if (t.closest('[aria-hidden="true"], [hidden]')) continue;
           const pid = t.getAttribute("data-participant-id");
           const label = t.getAttribute("aria-label") || "";
           const overlay = t.querySelector("[data-self-name], [class*='name' i], span.notranslate:not([aria-hidden='true'])");
-          let name = overlay ? visibleText(overlay) : label;
+          let name = meet.cleanRosterName(visibleText(overlay)) || meet.cleanRosterName(label);
+          if (!name && t.matches('[role="listitem"], li')) name = meet.firstNameIn(t);
           if (!name.trim() && t.parentElement) {
             try {
               const sib = t.parentElement.querySelector("[data-self-name], [class*='name' i]");

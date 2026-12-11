@@ -10,6 +10,7 @@ import ChatPanel from "@/app/components/Meeting/ChatPanel";
 import ExtLiveInsight from "@/app/components/Meeting/ExtLiveInsight";
 import { PROVIDER_LABELS } from "@/app/lib/meeting-links";
 import { useAuth } from "@/app/context/AuthContext";
+import { useMinuteBalance } from "@/app/hooks/useMinuteBalance";
 import { meetParagraphs } from "@/app/lib/meet-paragraphs";
 
 /** Màn hình xem live phiên ghi từ Chrome extension: ai nói gì + chat realtime. */
@@ -17,6 +18,7 @@ export default function ExtLivePage() {
   const params = useParams();
   const router = useRouter();
   const { user } = useAuth();
+  const canUsePremium = useMinuteBalance()?.canUsePremium === true;
   const id = params?.id as string;
   const [session, setSession] = useState<ExtSession | null | undefined>(undefined);
   const [tab, setTab] = useState<"transcript" | "chat">("transcript");
@@ -90,7 +92,7 @@ export default function ExtLivePage() {
   }, [id]);
 
   const handleShare = async () => {
-    if (!session || !user || sharing) return;
+    if (!session || !user || sharing || !canUsePremium) return;
     setSharing(true);
     setShareError("");
     setShareNotice("");
@@ -177,7 +179,7 @@ export default function ExtLivePage() {
           </div>
         </div>
         <div className="flex items-center gap-2 text-xs text-slate-500 shrink-0">
-          {!publicMode && user?.uid === session.ownerUid && session.status === "live" && (
+          {!publicMode && canUsePremium && user?.uid === session.ownerUid && session.status === "live" && (
             <button
               onClick={handleShare}
               disabled={sharing}
@@ -255,7 +257,7 @@ export default function ExtLivePage() {
         <div className={`md:w-1/3 flex-col min-h-0 gap-4 md:gap-6 overflow-hidden ${tab === "transcript" ? "hidden md:flex" : "flex"} flex-1 md:flex-none`}>
           {/* Nửa trên: live insight từ transcript ASR (như Ghi âm trực tiếp) */}
           <div className="flex-1 min-h-0 flex">
-            {!publicMode && <ExtLiveInsight segments={session.liveSegments} extensionSessionId={session.id} />}
+            {!publicMode && canUsePremium && <ExtLiveInsight segments={session.liveSegments} extensionSessionId={session.id} />}
           </div>
           {/* Nửa dưới: box chat của cuộc họp */}
           <div className="flex-1 min-h-0 bg-white rounded-2xl border flex flex-col overflow-hidden">

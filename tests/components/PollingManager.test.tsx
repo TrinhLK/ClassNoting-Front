@@ -7,7 +7,7 @@ vi.mock("@/app/context/AuthContext", () => ({
   useAuth: vi.fn(),
 }));
 
-const updateMeetingProcessMock = vi.fn(async () => {});
+const finishTranscriptionJobMock = vi.fn<(meeting: { id: string }, jobId: string, updates: Record<string, unknown>) => Promise<boolean>>();
 const onSnapshotImpl: ((cb: (meetings: unknown[]) => void) => () => void) = vi.fn();
 
 vi.mock("@/app/lib/db", () => ({
@@ -15,17 +15,12 @@ vi.mock("@/app/lib/db", () => ({
     const cb = args[1] as (meetings: unknown[]) => void;
     return onSnapshotImpl(cb);
   },
-  updateMeetingProcess: (...args: unknown[]) => updateMeetingProcessMock(...args),
+  finishTranscriptionJob: (...args: Parameters<typeof finishTranscriptionJobMock>) => finishTranscriptionJobMock(...args),
 }));
 
 const checkJobStatusMock = vi.fn();
 vi.mock("@/app/lib/api", () => ({
   checkJobStatusOnce: (...args: unknown[]) => checkJobStatusMock(...args),
-}));
-
-const deleteFieldValueMock = vi.fn(() => "DELETE_FIELD");
-vi.mock("@/app/lib/utils/firestore", () => ({
-  deleteFieldValue: (...args: unknown[]) => deleteFieldValueMock(...args),
 }));
 
 import { useAuth } from "@/app/context/AuthContext";
@@ -34,12 +29,10 @@ import PollingManager from "@/app/components/PollingManager";
 describe("PollingManager — timeout 30 phút + status update (bug 1.4, 1.6)", () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: false });
-    updateMeetingProcessMock.mockClear();
-    updateMeetingProcessMock.mockResolvedValue(undefined);
+    finishTranscriptionJobMock.mockClear();
+    finishTranscriptionJobMock.mockResolvedValue(true);
     checkJobStatusMock.mockReset();
     checkJobStatusMock.mockResolvedValue({ status: "IN_PROGRESS" });
-    deleteFieldValueMock.mockClear();
-    deleteFieldValueMock.mockReturnValue("DELETE_FIELD");
     onSnapshotImpl.mockReset();
     onSnapshotImpl.mockImplementation((cb) => {
       cb([]);
@@ -93,9 +86,10 @@ describe("PollingManager — timeout 30 phút + status update (bug 1.4, 1.6)", (
     render(<PollingManager onUpdate={onUpdate} />);
     await flushAndAdvance();
 
-    expect(updateMeetingProcessMock).toHaveBeenCalled();
-    const [meetingId, updates] = updateMeetingProcessMock.mock.calls[0];
-    expect(meetingId).toBe(oldMeeting.id);
+    expect(finishTranscriptionJobMock).toHaveBeenCalled();
+    const [savedMeeting, jobId, updates] = finishTranscriptionJobMock.mock.calls[0];
+    expect(savedMeeting.id).toBe(oldMeeting.id);
+    expect(jobId).toBe(oldMeeting.jobId);
     expect(updates.status).toBe(MEETING_STATUS.FAILED);
     expect(updates.errorMessage).toMatch(/30 phút|timeout|thời gian/i);
   });
@@ -108,10 +102,59 @@ describe("PollingManager — timeout 30 phút + status update (bug 1.4, 1.6)", (
     render(<PollingManager onUpdate={onUpdate} />);
     await flushAndAdvance();
 
-    expect(updateMeetingProcessMock).toHaveBeenCalled();
-    const [meetingId, updates] = updateMeetingProcessMock.mock.calls[0];
-    expect(meetingId).toBe(meeting.id);
+    expect(finishTranscriptionJobMock).toHaveBeenCalled();
+    const [savedMeeting, jobId, updates] = finishTranscriptionJobMock.mock.calls[0];
+    expect(savedMeeting.id).toBe(meeting.id);
+    expect(jobId).toBe(meeting.jobId);
     expect(updates.status).toBe(MEETING_STATUS.FAILED);
+    expect(updates).not.toHaveProperty("jobId");
+    expect(updates).not.toHaveProperty("segments");
+    expect(updates).not.toHaveProperty("summary");
+  });
+
+  it("tiếp tục hỏi sau lỗi kết nối và lưu transcript khi RunPod hoàn thành", async () => {
+    const meeting = setupActiveJob({ summary: "Biên bản đã lưu" });
+    checkJobStatusMock
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({
+        status: "COMPLETED",
+        output: { transcript: [{ id: "new", speakerId: "s1", text: "Nội dung mới", start: 0, end: 1 }] },
+      });
+    const onUpdate = vi.fn();
+    render(<PollingManager onUpdate={onUpdate} />);
+    await flushAndAdvance();
+    expect(finishTranscriptionJobMock).not.toHaveBeenCalled();
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    await flushAndAdvance();
+    expect(finishTranscriptionJobMock).toHaveBeenCalledWith(meeting, meeting.jobId, expect.objectContaining({
+      status: MEETING_STATUS.TRANSCRIBED,
+      segments: [expect.objectContaining({ id: "new" })],
+    }));
+    expect(finishTranscriptionJobMock.mock.calls[0][2]).not.toHaveProperty("summary");
+  });
+
+  it("nhận kết quả hoàn thành cả khi người dùng mở lại sau 30 phút", async () => {
+    const meeting = setupActiveJob({ jobStartedAt: Date.now() - 31 * 60 * 1000 });
+    checkJobStatusMock.mockResolvedValueOnce({
+      status: "COMPLETED",
+      output: { transcript: [{ text: "Transcript đã sẵn sàng", start: 0, end: 10 }] },
+    });
+    render(<PollingManager onUpdate={vi.fn()} />);
+    await flushAndAdvance();
+    expect(finishTranscriptionJobMock).toHaveBeenCalledWith(meeting, meeting.jobId, expect.objectContaining({
+      status: MEETING_STATUS.TRANSCRIBED,
+    }));
+  });
+
+  it("chỉ gửi một lần hỏi trạng thái khi lần trước còn chờ", async () => {
+    setupActiveJob();
+    let release!: (value: { status: string }) => void;
+    checkJobStatusMock.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+    render(<PollingManager onUpdate={vi.fn()} />);
+    await flushAndAdvance(20_000);
+    expect(checkJobStatusMock).toHaveBeenCalledTimes(1);
+    await act(async () => release({ status: "IN_PROGRESS" }));
   });
 
   it("mark TRANSCRIBED khi RunPod trả COMPLETED có output segments", async () => {
@@ -122,6 +165,8 @@ describe("PollingManager — timeout 30 phút + status update (bug 1.4, 1.6)", (
         transcript: [
           {
             speaker: "SPEAKER_00",
+            text: "xin chào",
+            end: 1,
             words: [
               { word: "xin", start: 0, end: 0.5 },
               { word: "chào", start: 0.5, end: 1 },
@@ -135,9 +180,10 @@ describe("PollingManager — timeout 30 phút + status update (bug 1.4, 1.6)", (
     render(<PollingManager onUpdate={onUpdate} />);
     await flushAndAdvance();
 
-    expect(updateMeetingProcessMock).toHaveBeenCalled();
-    const [meetingId, updates] = updateMeetingProcessMock.mock.calls[0];
-    expect(meetingId).toBe(meeting.id);
+    expect(finishTranscriptionJobMock).toHaveBeenCalled();
+    const [savedMeeting, jobId, updates] = finishTranscriptionJobMock.mock.calls[0];
+    expect(savedMeeting.id).toBe(meeting.id);
+    expect(jobId).toBe(meeting.jobId);
     expect(updates.status).toBe(MEETING_STATUS.TRANSCRIBED);
     expect(updates.segments).toBeInstanceOf(Array);
     expect(updates.speakers).toBeInstanceOf(Array);
@@ -154,9 +200,10 @@ describe("PollingManager — timeout 30 phút + status update (bug 1.4, 1.6)", (
     render(<PollingManager onUpdate={onUpdate} />);
     await flushAndAdvance();
 
-    expect(updateMeetingProcessMock).toHaveBeenCalled();
-    const [meetingId, updates] = updateMeetingProcessMock.mock.calls[0];
-    expect(meetingId).toBe(meeting.id);
+    expect(finishTranscriptionJobMock).toHaveBeenCalled();
+    const [savedMeeting, jobId, updates] = finishTranscriptionJobMock.mock.calls[0];
+    expect(savedMeeting.id).toBe(meeting.id);
+    expect(jobId).toBe(meeting.jobId);
     expect(updates.status).toBe(MEETING_STATUS.FAILED);
     expect(updates.errorMessage).toMatch(/empty|rỗng/i);
   });
@@ -189,6 +236,6 @@ describe("PollingManager — timeout 30 phút + status update (bug 1.4, 1.6)", (
     });
 
     expect(checkJobStatusMock).not.toHaveBeenCalled();
-    expect(updateMeetingProcessMock).not.toHaveBeenCalled();
+    expect(finishTranscriptionJobMock).not.toHaveBeenCalled();
   });
 });

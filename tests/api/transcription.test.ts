@@ -58,6 +58,18 @@ describe("server-side transcription gateway", () => {
     const res = await GET(new Request("https://app.test/api/transcription?id=job-1"));
     expect(await res.json()).toEqual({ status: "COMPLETED", output: {} });
   });
+  it.each([404, 410])("marks a missing upstream result as unavailable (%s)", async upstreamStatus => {
+    mocks.status.mockRejectedValueOnce(Object.assign(new Error("upstream"), { upstreamStatus }));
+    const res = await GET(new Request("https://app.test/api/transcription?id=job-1"));
+    expect(res.status).toBe(410);
+    expect(await res.json()).toMatchObject({ code: "ASR_RESULT_UNAVAILABLE" });
+  });
+  it("keeps a temporary upstream failure distinct from a missing result", async () => {
+    mocks.status.mockRejectedValueOnce(Object.assign(new Error("upstream"), { upstreamStatus: 503 }));
+    const res = await GET(new Request("https://app.test/api/transcription?id=job-1"));
+    expect(res.status).toBe(502);
+    expect(await res.json()).not.toHaveProperty("code");
+  });
   it("rejects traversal in object names", () => {
     expect(ownsAudioUrl(audio.replace("uploads%2Ftest.wav", "..%2Fu2%2Ftest.wav"), "u1")).toBe(false);
   });

@@ -1,8 +1,12 @@
 import { NextResponse } from 'next/server';
+import { verifyExtensionAuth } from "@/app/lib/extension-auth";
+import { getMinuteBalance } from "@/app/lib/minute-account";
 import { checkRateLimit } from '@/app/lib/rate-limit';
 import { buildBotName, detectProvider } from '@/app/lib/meeting-links';
 
 export async function POST(req: Request) {
+    const auth = await verifyExtensionAuth(req);
+    if (auth instanceof NextResponse) return auth;
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
     const { allowed } = checkRateLimit(`bots:join:${ip}`, 10, 5 * 60 * 1000);
     if (!allowed) {
@@ -27,8 +31,12 @@ export async function POST(req: Request) {
         if (!meetingUrl) {
             return NextResponse.json({ error: "Missing meetingUrl" }, { status: 400 });
         }
-        if (!userId) {
-            return NextResponse.json({ error: "Missing userId" }, { status: 400 });
+        if (!userId) return NextResponse.json({ error: "Missing userId" }, { status: 400 });
+        if (userId !== auth.uid) {
+            return NextResponse.json({ error: "Tài khoản không khớp." }, { status: 403 });
+        }
+        if (!(await getMinuteBalance(auth.uid)).unlimited) {
+            return NextResponse.json({ error: "Bot ghi nền chỉ dành cho tài khoản không giới hạn. Bạn có thể ghi trực tiếp hoặc dùng extension." }, { status: 403 });
         }
 
         // PHẠM VI: chỉ Google Meet.

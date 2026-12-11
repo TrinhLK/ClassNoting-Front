@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { NextResponse } from "next/server";
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), get: vi.fn(), update: vi.fn(), delete: vi.fn(), setDoc: vi.fn(), updateDoc: vi.fn() }));
+const mocks = vi.hoisted(() => ({ balance: vi.fn(), auth: vi.fn(), get: vi.fn(), update: vi.fn(), delete: vi.fn(), setDoc: vi.fn(), updateDoc: vi.fn() }));
+vi.mock("@/app/lib/minute-account", () => ({ getMinuteBalance: mocks.balance }));
 vi.mock("@/app/lib/extension-auth", () => ({ verifyExtensionAuth: mocks.auth }));
 vi.mock("@/app/lib/firebase-admin", () => ({ getAdminDb: () => ({ collection: () => ({ doc: () => "ref" }), runTransaction: (fn: Function) => fn(mocks) }) }));
 vi.mock("@/app/lib/firebase", () => ({ db: {} }));
@@ -12,6 +13,7 @@ const req = new Request("http://localhost/api/live/live-test");
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.auth.mockResolvedValue({ uid: "owner" });
+  mocks.balance.mockResolvedValue({ canUsePremium: true });
   mocks.get.mockResolvedValue({ exists: true, id: "live-test", data: () => ({ hostId: "owner", status: "ended", expireAt: new Date(0), segments: [] }) });
 });
 it("keeps ended sessions publicly available and removes legacy TTL", async () => {
@@ -60,4 +62,11 @@ it("returns only viewer fields", async () => {
   const body = await (await GET(req, ctx)).json();
   expect(body).not.toHaveProperty("internalSecret");
   expect(body).not.toHaveProperty("expireAt");
+});
+
+it("keeps a trial live transcript private while allowing the owner to view it", async () => {
+  mocks.balance.mockResolvedValue({ canUsePremium: false });
+  expect((await GET(req, ctx)).status).toBe(404);
+  const owner = new Request(req.url, { headers: { Authorization: "Bearer test" } });
+  expect((await GET(owner, ctx)).status).toBe(200);
 });

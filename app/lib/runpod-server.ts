@@ -59,7 +59,10 @@ export async function getRunpodJob(jobId: string) {
   const { key, endpoint } = config();
   const response = await fetch(`https://api.runpod.ai/v2/${endpoint}/status/${jobId}`, {
     headers: { Authorization: `Bearer ${key}` },
+    signal: AbortSignal.timeout(12_000),
   });
-  if (!response.ok) throw new Error("ASR_UPSTREAM_ERROR");
+  if (!response.ok) {
+    throw Object.assign(new Error("ASR_UPSTREAM_ERROR"), { upstreamStatus: response.status });
+  }
   return response.json();
 }

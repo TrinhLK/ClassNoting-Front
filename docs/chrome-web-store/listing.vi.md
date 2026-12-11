@@ -7,8 +7,8 @@ Tài khoản phát hành được chủ sản phẩm chọn: `trinhlk.vnu@gmail.
 - Tên: EzNoting
 - Danh mục: Productivity / Tools (chọn mục tương ứng trong dashboard)
 - Ngôn ngữ: Tiếng Việt
-- Trang chủ / hỗ trợ: https://smart-noting.vercel.app/extension
-- Chính sách riêng tư: https://smart-noting.vercel.app/privacy
+- Trang chủ / hỗ trợ: https://noting.io.vn/extension
+- Chính sách riêng tư: https://noting.io.vn/privacy
 - Hiển thị dự kiến: Public; gửi duyệt không có nghĩa đã được Google công bố.
 
 ### Mô tả ngắn
@@ -31,7 +31,7 @@ Extension cần kết nối Internet và tài khoản EzNoting. Âm thanh đư�
 
 Chỉ hỗ trợ Google Meet trên Chrome máy tính. Tên người nói phụ thuộc tín hiệu giao diện Meet đang được hiển thị; giọng chồng lấn, tạp âm và thay đổi giao diện Meet có thể ảnh hưởng kết quả. EzNoting là sản phẩm độc lập, không do Google cung cấp hay chứng thực.
 
-AI & chi phí: Mỗi tài khoản được AI xử lý miễn phí 10 cuộc họp khác nhau, kể cả Live insight; tóm tắt lại cùng cuộc họp không tính thêm lượt. Sau đó cần thêm Gemini API key riêng trong Thiết lập tài khoản → AI & Gemini để tóm tắt cuộc họp mới. Key riêng dùng hạn mức/chi phí của project của bạn và cần xác nhận Cloud Billing đang hoạt động. Ghi âm, transcript và chat vẫn dùng được khi hết lượt AI.
+Ghi âm và chi phí: Mỗi tài khoản được tặng 600 phút để ghi âm và nhận dạng lời nói trực tiếp. EzNoting cảnh báo khi còn khoảng 60 phút và tự dừng, lưu khi hết số dư. Live Insight, tóm tắt lại, chia sẻ và tải xuống yêu cầu tổng số dư ít nhất 10 phút, tính cả phút tặng và phút mua, hoặc quyền không giới hạn. Gói 600 phút có giá 60.000đ, chuyển qua MoMo và được cộng sau khi đối soát. Cấu hình Gemini API key riêng là tùy chọn cho tài khoản có quyền dùng AI.
 
 ## Single purpose
 
@@ -42,15 +42,12 @@ Ghi chú cuộc họp Google Meet do người dùng lựa chọn và đồng b�
 | Quyền | Lý do sử dụng |
 | --- | --- |
 | activeTab | Cho phép thao tác bắt đầu ghi trên tab người dùng đang chọn từ popup. |
-| tabCapture | Thu âm thanh tab cuộc họp Meet để nhận dạng lời người tham gia. |
-| storage | Lưu cài đặt; token đăng nhập được giữ trong storage.session. Audio chờ gửi lại nằm trong IndexedDB cục bộ. |
+| storage | Lưu cài đặt; token đăng nhập được giữ trong storage.session. |
 | notifications | Thông báo cần đăng nhập hoặc cuộc họp đã được lưu. |
 | alarms | Kiểm tra phiên còn hoạt động và phục hồi trạng thái service worker. |
-| offscreen | Chạy audio/WebSocket khi popup đóng; ghi và lưu các gói âm thanh của phiên đang hoạt động. |
 | scripting | Nạp lại collector trên tab Meet khi Meet điều hướng nội bộ mà không tải trang. |
 | meet.google.com | Đọc người tham gia, phụ đề, trạng thái mic, chat của phiên Meet. |
-| smart-noting.vercel.app, noting.io.vn | Nhận token từ web đáng tin cậy, gửi dữ liệu phiên và mở trang ghi chú. |
-| asr-live.noting.io.vn | Gửi âm thanh qua kết nối TLS/WebSocket đến dịch vụ nhận dạng tiếng nói. |
+| noting.io.vn | Nhận token đăng nhập, gửi dữ liệu phiên và mở trang ghi âm hoặc biên bản. |
 
 ## Privacy dashboard — phải đối chiếu lại bản build trước khi xác nhận
 
@@ -60,7 +57,7 @@ Không chạy mã từ xa: JavaScript được đóng gói trong ZIP. Dịch v�
 
 ## Hướng dẫn người kiểm duyệt
 
-1. Cài ZIP, mở trang chủ và đăng nhập bằng Google của người kiểm duyệt. Không cung cấp mật khẩu thật trong hồ sơ.
+1. Cài extension, mở https://noting.io.vn/ và đăng nhập bằng tài khoản Google của người kiểm duyệt. Không cung cấp mật khẩu thật trong hồ sơ.
 2. Mở Google Meet, tham gia một phòng có ít nhất hai tài khoản thử nghiệm; giữ phụ đề và khung chat tắt để thử nhận diện người nói. Sau đó mở khung chat, gửi tin nhắn từ cả người ghi và người tham gia để thử đồng bộ chat.
 3. Mở popup, chọn “Bắt đầu tab này”; nếu chưa nhận đăng nhập, tải lại trang EzNoting sau khi cài extension.
 4. Cấp micro nếu thử giọng người cài extension. Mở trang live từ popup/dashboard; thử lời nói, chat và chuyển tài khoản phát biểu.

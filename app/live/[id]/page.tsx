@@ -7,13 +7,14 @@ import { useAuth } from "../../context/AuthContext";
 import { useGlobalUI } from "../../context/GlobalUIProvider";
 import { useParams } from "next/navigation";
 import { LiveSession } from "../../lib/db";
+import { getLocalReportTimeZone } from "../../lib/reports/report-time";
 import { Loader2, Radio, AlertCircle, AlignLeft, Sparkles } from "lucide-react";
 
 export default function LiveViewerPage() {
   const { user } = useAuth();
   const { confirm, toast } = useGlobalUI();
   const [error, setError] = useState("");
-  const [needsAiSettings, setNeedsAiSettings] = useState(false);
+  const [aiSettingsUrl, setAiSettingsUrl] = useState<string | null>(null);
   const [summarizing, setSummarizing] = useState(false);
   const [showInsights, setShowInsights] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -32,7 +33,9 @@ export default function LiveViewerPage() {
     setError("");
     const refresh = async () => {
       try {
+        const token = await user?.getIdToken();
         const response = await fetch(`/api/live/${encodeURIComponent(id)}`, {
+          ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
           cache: "no-store",
         });
         const data = await response.json();
@@ -48,19 +51,21 @@ export default function LiveViewerPage() {
     };
     void refresh();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [id]);
+  }, [id, user]);
 
   const handleSummarize = async () => {
-    if (!user || session?.hostId !== user.uid || summarizing) return;
+    if (!user || session?.hostId !== user.uid || !session.canUsePremium || summarizing) return;
     setSummarizing(true);
-    setNeedsAiSettings(false);
+    setAiSettingsUrl(null);
     try {
       const token = await user.getIdToken();
       const response = await fetch(`/api/live/${encodeURIComponent(id)}/summarize`, {
-        method: "POST", headers: { Authorization: `Bearer ${token}` },
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ timeZone: getLocalReportTimeZone() }),
       });
       const data = await response.json();
-      if (!response.ok) { setNeedsAiSettings(!!data.settingsUrl); throw new Error(data.error || "Không thể tóm tắt phiên live."); }
+      if (!response.ok) { setAiSettingsUrl(data.settingsUrl === "/settings#minutes" ? data.settingsUrl : data.settingsUrl ? "/settings#gemini" : null); throw new Error(data.error || "Không thể tóm tắt phiên live."); }
       setSession(current => current ? { ...current, ...data } : current);
       setShowInsights(false);
       toast.success("Đã lưu bản tóm tắt toàn phiên.");
@@ -151,7 +156,7 @@ export default function LiveViewerPage() {
         )}
       </div>
 
-      {needsAiSettings && <div role="alert" className="bg-amber-50 px-6 py-3 text-sm text-amber-900">Kiểm tra hạn mức hoặc thêm Gemini API key riêng trong <a href="/settings#gemini" className="font-semibold underline">Thiết lập tài khoản → AI &amp; Gemini</a>.</div>}
+      {aiSettingsUrl && <div role="alert" className="bg-amber-50 px-6 py-3 text-sm text-amber-900">Kiểm tra hạn mức hoặc thêm Gemini API key riêng trong <a href={aiSettingsUrl} className="font-semibold underline">Thiết lập tài khoản → AI &amp; Gemini</a>.</div>}
       {/* BODY */}
       <div className="flex-1 overflow-hidden flex flex-col md:flex-row p-4 md:p-6 gap-6">
         
@@ -202,7 +207,7 @@ export default function LiveViewerPage() {
             <Sparkles className="w-5 h-5 text-indigo-600" />
             <span className="text-sm font-bold text-indigo-800 uppercase">Tóm tắt</span>
             {user?.uid === session.hostId && (
-              <button onClick={handleSummarize} disabled={summarizing || deleting || !session.segments?.some(s => s.text?.trim())}
+              <button onClick={handleSummarize} disabled={!session.canUsePremium || summarizing || deleting || !session.segments?.some(s => s.text?.trim())}
                 className="ml-auto text-sm text-indigo-700 border border-indigo-200 rounded px-2 py-1 disabled:opacity-50">
                 {summarizing ? "Đang tóm tắt…" : "Tóm tắt lại"}
               </button>
@@ -212,7 +217,7 @@ export default function LiveViewerPage() {
           {session.fullSummary && (
             <div className="flex gap-3 px-4 py-2 border-b text-sm">
               <button onClick={() => setShowInsights(false)} aria-pressed={!showInsights}>Tóm tắt toàn phiên</button>
-              <button onClick={() => setShowInsights(true)} aria-pressed={showInsights}>Live insights</button>
+              {session.canUsePremium && <button onClick={() => setShowInsights(true)} aria-pressed={showInsights}>Live insights</button>}
             </div>
           )}
           <div className="flex-1 overflow-y-auto p-6 bg-indigo-50/10 scroll-smooth">

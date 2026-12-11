@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { completeSpeakers } from "../lib/speakers";
 import RefinementControl from "./Meeting/RefinementControl";
 import SummaryProgress from "./Meeting/SummaryProgress";
-import { Sparkles, FileText as FileIcon, Share2, AlignLeft, MessageSquare, AlertTriangle, History } from "lucide-react";
+import { Sparkles, FileText as FileIcon, Share2, AlignLeft, MessageSquare, AlertTriangle, History, Users } from "lucide-react";
 import { Meeting, saveMeeting, updateMeetingProcess } from "../lib/db";
 import type { Segment, Speaker, ChatMessage } from "../lib/db";
 import { MEETING_STATUS } from "../lib/constants";
@@ -14,12 +14,17 @@ import { useGlobalUI } from "../context/GlobalUIProvider";
 import { useMeetingDetail } from "../hooks/useMeetingDetail";
 import { useAudioPlayer } from "../hooks/useAudioPlayer";
 import { useExport } from "../hooks/useExport";
+import { useMinuteBalance } from "../hooks/useMinuteBalance";
+import { checkMeetingPremium } from "../lib/minute-client";
+import { PREMIUM_REQUIRED } from "../lib/minute-plan";
+import Link from "next/link";
 import TemplateManagerModal from "./TemplateManagerModal";
 import DocsFillModal from "./DocsFillModal";
 import TranscriptRow from "./TranscriptRow";
 import SummaryPanel from "./Meeting/SummaryPanel";
 import TabSwitcher from "./Meeting/TabSwitcher";
 import ChatPanel, { formatChatTime } from "./Meeting/ChatPanel";
+import AttendancePanel from "./Meeting/AttendancePanel";
 import SpeakerFilter from "./Meeting/SpeakerFilter";
 import MeetingHeader from "./Meeting/Header";
 import MeetingAudioPlayer from "./Meeting/AudioPlayer";
@@ -41,6 +46,8 @@ export default function MeetingDetailState({
   isReadOnly?: boolean;
 }) {
   const { toast } = useGlobalUI();
+  const minuteBalance = useMinuteBalance();
+  const canUsePremium = !isReadOnly && minuteBalance?.canUsePremium === true;
   const [showDocsFill, setShowDocsFill] = useState(false);
   const [hasReprocessBackup, setHasReprocessBackup] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
@@ -100,6 +107,15 @@ export default function MeetingDetailState({
 
   const { exportParticipants, exportTxt, exportDocx, exportPdf, downloadAudio } = useExport(meeting, toast, audioSrc);
 
+  const guardExport = (action: () => void | Promise<void>) => async () => {
+    try {
+      await checkMeetingPremium(meeting.id, "export");
+      await action();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : PREMIUM_REQUIRED);
+    }
+  };
+
   const formatDate = useCallback((ts: number) => new Date(ts).toLocaleDateString("vi-VN"), []);
   const formatDuration = useCallback((sec: number) => formatTime(sec), [formatTime]);
 
@@ -128,6 +144,8 @@ export default function MeetingDetailState({
   }, [filteredSegments, chatMessages, hasChat]);
 
   const showChatPanel = activeTab === "chat";
+  const hasAttendance = !isReadOnly && (meeting.source === "extension" || !!meeting.attendanceObservations?.length);
+  const showAttendancePanel = hasAttendance && activeTab === "participants";
 
   const getActiveSpeakerId = (seg: Segment) => {
     const currentSpeaker = speakers.find((s: Speaker) => s.id === seg.speakerId) || speakers[0];
@@ -149,22 +167,28 @@ export default function MeetingDetailState({
       <MeetingHeader
         meeting={meeting}
         isReadOnly={isReadOnly}
+        canUsePremium={canUsePremium}
         showTemplateBtn={!!onSummarize}
         onBack={onBack}
         onEdit={onEdit}
         onOpenTemplateModal={() => setShowTemplateModal(true)}
         onOpenDocsFill={() => setShowDocsFill(true)}
         onShare={handleShare}
-        onDownloadAudio={downloadAudio}
-        onExportParticipants={exportParticipants}
-        onExportTxt={exportTxt}
-        onExportDocx={exportDocx}
-        onExportPdf={exportPdf}
+        onDownloadAudio={guardExport(downloadAudio)}
+        onExportParticipants={guardExport(exportParticipants)}
+        onExportTxt={guardExport(exportTxt)}
+        onExportDocx={guardExport(exportDocx)}
+        onExportPdf={guardExport(exportPdf)}
         formatDate={formatDate}
         formatDuration={formatDuration}
       />
 
       {!isReadOnly && <div className="mx-4 md:mx-8"><SummaryProgress meeting={meeting} /></div>}
+      {!isReadOnly && meeting.summaryNeedsReview && meeting.summary && (
+        <p className="mx-4 md:mx-8 mt-2 text-sm text-amber-700">
+          Biên bản hiện tại được tạo trước lần cập nhật transcript hoặc người nói. Hãy tóm tắt lại để đồng bộ nội dung.
+        </p>
+      )}
       {meeting.status === MEETING_STATUS.FAILED && (
         <div className="mx-4 md:mx-8 mt-4 p-4 bg-red-50 border border-red-200 rounded-xl flex items-start gap-3 shrink-0" role="alert">
           <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
@@ -187,7 +211,14 @@ export default function MeetingDetailState({
         </div>
       )}
 
-      {!isReadOnly && (
+      {!isReadOnly && minuteBalance && !canUsePremium && (
+        <p className="mx-4 mt-2 rounded-lg bg-slate-50 p-2 text-sm text-slate-600 md:mx-8">
+          Tóm tắt lại, chia sẻ và tải xuống. {PREMIUM_REQUIRED}{" "}
+          <Link href="/settings#minutes" className="font-medium text-primary-700 underline">Xem số dư</Link>
+        </p>
+      )}
+
+      {canUsePremium && (
         <div className="md:hidden bg-white border-b border-slate-200 p-3 grid grid-cols-2 gap-2 shrink-0">
           {!!onSummarize && (
             <button
@@ -221,28 +252,33 @@ export default function MeetingDetailState({
         </div>
       )}
 
-      <TabSwitcher activeTab={activeTab} onTabChange={setActiveTab} showChat={hasChat} />
+      <TabSwitcher activeTab={activeTab} onTabChange={setActiveTab} showChat={hasChat} showParticipants={hasAttendance} />
 
       <div className="flex-1 flex overflow-hidden">
         {/* Transcript / Chat Panel */}
         <div className={`flex-1 flex-col overflow-hidden ${activeTab === "summary" ? "hidden md:flex" : "flex"}`}>
-          {hasChat && (
+          {(hasChat || hasAttendance) && (
             <div className="hidden md:flex items-center gap-1 p-2 px-4 bg-white border-b border-slate-200 shrink-0">
               <button
                 onClick={() => setActiveTab("transcript")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${!showChatPanel ? "bg-indigo-600 text-white" : "text-slate-500 hover:bg-slate-100"}`}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${!showChatPanel && !showAttendancePanel ? "bg-indigo-600 text-white" : "text-slate-500 hover:bg-slate-100"}`}
               >
                 <AlignLeft className="w-3.5 h-3.5" /> Nội dung
               </button>
-              <button
+              {hasChat && <button
                 onClick={() => setActiveTab("chat")}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${showChatPanel ? "bg-emerald-600 text-white" : "text-slate-500 hover:bg-slate-100"}`}
               >
                 <MessageSquare className="w-3.5 h-3.5" /> Chat ({chatMessages.length})
-              </button>
+              </button>}
+              {hasAttendance && <button type="button" onClick={() => setActiveTab("participants")}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold ${showAttendancePanel ? "bg-indigo-600 text-white" : "text-slate-500 hover:bg-slate-100"}`}
+              >
+                <Users className="h-3.5 w-3.5" /> Người tham gia
+              </button>}
             </div>
           )}
-          {speakers.length > 0 && !showChatPanel && (
+          {speakers.length > 0 && !showChatPanel && !showAttendancePanel && (
             <SpeakerFilter
               speakers={speakers}
               filteredSpeakerId={filteredSpeakerId}
@@ -251,7 +287,7 @@ export default function MeetingDetailState({
           )}
 
           <div className="flex-1 overflow-y-auto pb-24">
-            {showChatPanel ? (
+            {showAttendancePanel ? <AttendancePanel meeting={meeting} /> : showChatPanel ? (
               <ChatPanel messages={chatMessages} stats={meeting.chatStats} />
             ) : (
               <div className="p-4 md:p-8 space-y-2">
@@ -342,7 +378,7 @@ export default function MeetingDetailState({
       />
 
       <TemplateManagerModal
-        isOpen={showTemplateModal}
+        isOpen={showTemplateModal && canUsePremium}
         onClose={() => setShowTemplateModal(false)}
         onSelectTemplate={(template: MeetingTemplate) => {
           handleSummarizeRequest(template);
@@ -353,7 +389,7 @@ export default function MeetingDetailState({
       />
 
       <DocsFillModal
-        isOpen={showDocsFill}
+        isOpen={showDocsFill && canUsePremium}
         onClose={() => setShowDocsFill(false)}
         context={{
           aiMeeting: { kind: "meeting", id: meeting.id },

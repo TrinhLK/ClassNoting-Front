@@ -54,11 +54,13 @@ describe("root administrator boundary", () => {
   it("lists operational metadata without keys or meeting content", async () => {
     state.store.set("server_ai_keys/normal", { ciphertext: "TOP-SECRET-CIPHERTEXT", suffix: "abcd" });
     state.store.set("server_ai_usage/normal", { meetings: { m1: { state: "used", requestId: "r", expiresAt: 0 } } });
+    state.store.set("server_recording_history/normal", { recordedMs: 180_000 });
     const response = await GET(req()); expect(response.status).toBe(200);
     const data = await response.json();
     expect(data.accounts).toHaveLength(3);
     const normal = data.accounts.find((u: any) => u.uid === "normal");
     expect(normal).toMatchObject({ email: "user@example.com", freeUsed: 1, freeLimit: 10, hasPersonalKey: true });
+    expect(normal).toMatchObject({ historicalRecordingMs: 180_000, minutes: { freeMs: 36_000_000, usedMs: 0 } });
     expect(JSON.stringify(data)).not.toContain("TOP-SECRET"); expect(JSON.stringify(data)).not.toContain("abcd");
     expect(data.accounts.find((u: any) => u.uid === SYSTEM_ADMIN_UID)).toMatchObject({ unlimited: true, freeLimit: null });
     expect(state.db.projections).toContainEqual(["removed"]);

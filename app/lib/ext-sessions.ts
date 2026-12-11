@@ -1,6 +1,7 @@
 import { getAdminDb } from "@/app/lib/firebase-admin";
 import type { ChatMessage, MeetingParticipant } from "@/app/lib/db";
 import type { MeetingProvider } from "@/app/lib/meeting-links";
+import type { AttendanceObservation } from "./attendance";
 
 export type ExtSessionStatus = "live" | "finalizing" | "ended";
 
@@ -314,14 +315,17 @@ export async function patchExtSession(
       });
       next.liveSegments = [...items.values()].sort((a, b) => a.start - b.start).slice(-EXT_MAX_SEGMENTS);
     }
-    if (patch.attendanceObservations?.length) next.attendanceObservations = patch.attendanceObservations.slice(-1);
+    // A delayed batch contributes to history without replacing a newer roster.
+    const latest = patch.attendanceObservations?.reduce<AttendanceObservation | undefined>(
+      (current, observation) => !current || observation.at >= current.at ? observation : current,
+      cur.attendanceObservations?.at(-1),
+    );
+    if (latest) next.attendanceObservations = [latest];
     // The document is a bounded live preview; immutable history is in subcollections.
     while (Buffer.byteLength(JSON.stringify(next)) > 700_000 && (next.liveSegments.length || next.chatMessages.length)) {
       if (next.liveSegments.length > next.chatMessages.length) next.liveSegments.shift();
       else next.chatMessages.shift();
     }
-    // Observation history lives in its own collection, not the bounded preview.
-    if (patch.attendanceObservations?.length) next.attendanceObservations = patch.attendanceObservations.slice(-1);
     if (patch.audioManifestAppend?.length) next.audioManifest = [...new Set([...cur.audioManifest, ...patch.audioManifestAppend])];
     if (patch.status) next.status = patch.status;
     if (patch.meetingId) next.meetingId = patch.meetingId;

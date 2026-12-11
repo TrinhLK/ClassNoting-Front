@@ -32,7 +32,7 @@ vi.mock("@/app/lib/firebase", () => ({
 
 vi.mock("@/app/lib/templates", () => ({}));
 
-import { saveMeeting, getMeetingsPaginated, getAllMeetings, getMeetingById, getMeetingByShareId, updateMeetingProcess, PAGE_SIZE, toggleTrashMeeting, deleteMeetingPermanent, updateMeetingTitle, updateMeetingFolder, generateMeetingShareToken, subscribeToActiveMeetings, getActiveTranscribingMeetings } from "@/app/lib/db/meetingDb";
+import { saveMeeting, getMeetingsPaginated, getAllMeetings, getMeetingById, getMeetingByShareId, updateMeetingProcess, PAGE_SIZE, toggleTrashMeeting, deleteMeetingPermanent, updateMeetingTitle, updateMeetingFolder, subscribeToActiveMeetings, getActiveTranscribingMeetings } from "@/app/lib/db/meetingDb";
 import { mockMeeting, mockSegment } from "@/tests/helpers/fixtures";
 import { MEETING_STATUS } from "@/app/lib/constants";
 
@@ -248,15 +248,7 @@ describe("CRUD operations", () => {
     expect(data.folderId).toBe(null);
   });
 
-  it("generateMeetingShareToken trả token và lưu vào Firestore", async () => {
-    const token = await generateMeetingShareToken("m1");
-    expect(token).toBeTruthy();
-    expect(token.length).toBeGreaterThan(10);
-    expect(token).toContain("-");
-    expect(updateDocMock).toHaveBeenCalled();
-    const [, data] = updateDocMock.mock.calls[0];
-    expect(data.shareToken).toBe(token);
-  });
+
 });
 
 describe("subscribeToActiveMeetings — realtime listener", () => {

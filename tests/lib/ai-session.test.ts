@@ -2,6 +2,8 @@ import { describe, expect, it, vi, afterEach } from "vitest";
 import { createAiSessionId, isValidAiSessionId, meetingAiSessionId } from "@/app/lib/ai-session";
 import { postGemini, requestSummary, requestSegmentSummary, requestFillPlaceholders, requestDetectFill } from "@/app/lib/api";
 
+vi.mock("@/app/lib/firebase", () => ({ auth: { currentUser: { getIdToken: async () => "test-token" } } }));
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe("AI workflow IDs and wrappers", () => {
@@ -26,8 +28,9 @@ describe("AI workflow IDs and wrappers", () => {
     await requestDetectFill("text", "docs-test");
     await postGemini({ mode: "qa", sessionId: "chat-test" });
     await postGemini({ mode: "extract_json", sessionId: "tasks-test" });
-    expect(fetchMock.mock.calls.map(call => JSON.parse((call as unknown as [string, RequestInit])[1].body as string).sessionId))
-      .toEqual(["summary-test", "live-test", "docs-test", "docs-test", "chat-test", "tasks-test"]);
+    const bodies = fetchMock.mock.calls.map(call => JSON.parse((call as unknown as [string, RequestInit])[1].body as string));
+    expect(bodies.map(body => body.sessionId)).toEqual(["summary-test", "live-test", "docs-test", "docs-test", "chat-test", "tasks-test"]);
+    expect(bodies[0].timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
   });
 
   it("rejects an invalid client ID without dispatching", async () => {

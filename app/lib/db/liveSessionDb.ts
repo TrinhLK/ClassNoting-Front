@@ -13,6 +13,7 @@ export interface LiveSession {
   summary: string;
   fullSummary?: string;
   summarizedAt?: number;
+  canUsePremium?: boolean;
   status: "live" | "ended";
   startedAt: number;
 }
@@ -55,6 +56,7 @@ export const updateLiveSession = async (sessionId: string, segments: Segment[], 
       });
     } catch (fallbackError) {
       console.error("Vẫn lỗi sau khi giảm dung lượng Live Session:", fallbackError);
+      throw fallbackError;
     }
   }
 };

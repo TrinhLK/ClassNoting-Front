@@ -1,5 +1,5 @@
 "use client";
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import DashboardState from "../components/DashboardState";
 import DriveImportModal from "../components/DriveImportModal";
@@ -15,16 +15,21 @@ import { uploadAudioToFirebase, startTranscriptionJob } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { useGlobalUI } from "../context/GlobalUIProvider";
 import { deleteFieldValue } from "../lib/utils/firestore";
+import { useMinuteBalance } from "../hooks/useMinuteBalance";
+import { LOW_BALANCE_MS } from "../lib/minute-plan";
+import Link from "next/link";
 import { snapshotMeetingForReprocess } from "../lib/reprocessBackup";
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  const minutes = useMinuteBalance();
   const { toast } = useGlobalUI();
   const router = useRouter();
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [isDriveModalOpen, setIsDriveModalOpen] = useState(false);
   const [isBotModalOpen, setIsBotModalOpen] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const submittingRetries = useRef(new Set<string>());
 
   const triggerRefresh = useCallback(() => {
     setRefreshSignal((prev) => prev + 1);
@@ -94,6 +99,8 @@ export default function DashboardPage() {
         toast.error("Không có file âm thanh để xử lý lại!");
         return;
       }
+      if (submittingRetries.current.has(meeting.id)) return;
+      submittingRetries.current.add(meeting.id);
       try {
         toast.info("Đang gửi lệnh xử lý lại...");
         const newJobId = await startTranscriptionJob(
@@ -101,7 +108,7 @@ export default function DashboardPage() {
           meeting.language ?? "vi",
           { enhanceAudio: true }
         );
-        // Snapshot trước khi wipe — job fail vẫn khôi phục được bản cũ.
+        // Keep the previous version available even after a successful replacement.
         if (!snapshotMeetingForReprocess(meeting)) {
           toast.warning("Không lưu được bản sao lưu, vẫn tiếp tục xử lý lại.");
         }
@@ -109,8 +116,6 @@ export default function DashboardPage() {
           status: MEETING_STATUS.TRANSCRIBING,
           jobId: newJobId,
           jobStartedAt: Date.now(),
-          segments: [],
-          summary: deleteFieldValue(),
           errorMessage: deleteFieldValue(),
         });
         triggerRefresh();
@@ -118,6 +123,8 @@ export default function DashboardPage() {
       } catch (e) {
         console.error(e);
         toast.error("Lỗi khi xử lý lại: " + (e as Error).message);
+      } finally {
+        submittingRetries.current.delete(meeting.id);
       }
     },
     [user, toast, triggerRefresh]
@@ -125,6 +132,12 @@ export default function DashboardPage() {
 
   return (
     <>
+      {minutes && !minutes.unlimited && minutes.freeMs + minutes.paidMs <= LOW_BALANCE_MS && (
+        <div role="status" className="mx-4 mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+          {minutes.freeMs + minutes.paidMs > 0 ? `Còn khoảng ${Math.ceil((minutes.freeMs + minutes.paidMs) / 60_000)} phút ghi âm.` : "Bạn đã hết phút ghi âm."}
+          <Link className="ml-2 font-semibold underline" href="/settings#minutes">Xem số dư hoặc mua thêm</Link>
+        </div>
+      )}
       <DashboardState
         refreshSignal={refreshSignal}
         onImport={handleFileUpload}
@@ -139,7 +152,10 @@ export default function DashboardPage() {
         onOpenMeeting={(m) => router.push(`/meeting/${m.id}`)}
         onReprocess={handleReprocess}
         onOpenDrive={() => setIsDriveModalOpen(true)}
-        onOpenBot={() => setIsBotModalOpen(true)}
+        onOpenBot={() => {
+          if (minutes?.unlimited) setIsBotModalOpen(true);
+          else toast.info("Bot ghi nền chỉ dành cho tài khoản không giới hạn. Bạn có thể ghi trực tiếp hoặc dùng extension.");
+        }}
       />
 
       <DriveImportModal

@@ -44,18 +44,18 @@ test.describe("API routes — health check (không cần auth)", () => {
     expect(res.status()).toBe(401);
   });
 
-  test("POST /api/bots/join thiếu meetingUrl → 400", async ({ request }) => {
+  test("POST /api/bots/join không Authorization → 401", async ({ request }) => {
     const res = await request.post("/api/bots/join", {
-      data: { userId: "u1" },
+      data: { meetingUrl: "https://meet.google.com/abc-defg-hij", userId: "u1" },
     });
-    expect(res.status()).toBe(400);
+    expect(res.status()).toBe(401);
   });
 
-  test("POST /api/bots/join thiếu userId → 400", async ({ request }) => {
-    const res = await request.post("/api/bots/join", {
+  test("POST /api/extension/session không Authorization → 401", async ({ request }) => {
+    const res = await request.post("/api/extension/session", {
       data: { meetingUrl: "https://meet.google.com/abc-defg-hij" },
     });
-    expect(res.status()).toBe(400);
+    expect(res.status()).toBe(401);
   });
 
   test("POST /api/gemini thiếu text → 400", async ({ request }) => {

@@ -1,0 +1,86 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useAuth } from "../context/AuthContext";
+import { minuteRequest } from "../lib/minute-client";
+import { FREE_RECORDING_MINUTES, LOW_BALANCE_MS, MINUTE_PACK, PREMIUM_REQUIRED } from "../lib/minute-plan";
+import type { MinuteBalance } from "../lib/minute-plan";
+import Button from "./ui/Button";
+import Card from "./ui/Card";
+
+type Order = { reference: string; paidAt?: number };
+type Account = { balance: MinuteBalance; order: Order | null; recipient: { phone: string; name: string } | null };
+const formatMinutes = (ms: number) => (Math.floor(ms / 6000) / 10).toLocaleString("vi-VN");
+
+export default function MinuteBalanceCard() {
+  const { user } = useAuth();
+  const uid = user?.uid;
+  const [state, setState] = useState<{ uid: string; account: Account } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const account = state?.uid === uid ? state?.account : undefined;
+
+  useEffect(() => {
+    if (!uid) return;
+    let ignore = false;
+    minuteRequest<Account>("/api/minutes").then(data => {
+      if (!ignore) setState({ uid, account: data });
+    }, () => { if (!ignore) setError("Không tải được số phút sử dụng."); });
+    return () => { ignore = true; };
+  }, [uid]);
+
+  async function request(purchase = false) {
+    if (!uid || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (purchase) await minuteRequest("/api/minutes", { method: "POST" });
+      setState({ uid, account: await minuteRequest<Account>("/api/minutes") });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể tạo yêu cầu thanh toán.");
+    } finally { setBusy(false); }
+  }
+
+  const balance = account?.balance;
+  const pending = account?.order && !account.order.paidAt ? account.order : null;
+  return <Card className="space-y-4">
+    <section id="minutes" className="scroll-mt-6 space-y-4" aria-labelledby="minutes-heading">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 id="minutes-heading" className="font-semibold text-slate-900">Phút ghi âm</h2>
+          <p className="mt-1 text-sm text-slate-600">Mỗi tài khoản được tặng {FREE_RECORDING_MINUTES} phút ghi âm và nhận dạng lời nói trực tiếp.</p>
+        </div>
+        <Button size="sm" variant="outline" onClick={() => void request()} disabled={busy}>Làm mới số dư</Button>
+      </div>
+      {balance && <dl className="grid gap-3 rounded-xl bg-slate-50 p-3 text-sm sm:grid-cols-3">
+        <div><dt>Phút tặng còn lại</dt><dd className="font-semibold">{balance.unlimited ? "Không giới hạn" : formatMinutes(balance.freeMs)}</dd></div>
+        <div><dt>Phút mua còn lại</dt><dd className="font-semibold">{formatMinutes(balance.paidMs)}</dd></div>
+        <div><dt>Đã ghi</dt><dd className="font-semibold">{formatMinutes(balance.usedMs)} phút</dd></div>
+      </dl>}
+      {balance && !balance.unlimited && balance.freeMs + balance.paidMs <= LOW_BALANCE_MS &&
+        <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          {balance.freeMs + balance.paidMs > 0 ? "Số dư còn khoảng 60 phút hoặc ít hơn." : "Bạn đã hết phút ghi âm."} Cuộc họp tự dừng và lưu khi hết phút.
+        </p>}
+      <p className="text-sm text-slate-600">Live Insight, tóm tắt lại, chia sẻ và tải xuống áp dụng cả cho cuộc họp cũ. {balance?.canUsePremium ? "Tài khoản của bạn đang dùng được các tính năng này." : PREMIUM_REQUIRED}</p>
+      {!balance?.unlimited && account && <div className="space-y-3 border-t border-slate-200 pt-4">
+        <h3 className="font-semibold text-slate-900">Mua {MINUTE_PACK.minutes} phút với giá {MINUTE_PACK.priceVnd.toLocaleString("vi-VN")}đ qua MoMo</h3>
+        {account.recipient ? pending ? <>
+          <dl className="grid gap-1 text-sm text-slate-700">
+            <div><dt className="inline">Người nhận MoMo </dt><dd className="inline font-semibold">{account.recipient.name}</dd></div>
+            <div><dt className="inline">Số điện thoại </dt><dd className="inline font-semibold">{account.recipient.phone}</dd></div>
+            <div><dt className="inline">Nội dung chuyển tiền </dt><dd className="inline font-mono font-semibold">{pending.reference}</dd></div>
+          </dl>
+          <Button size="sm" variant="outline" onClick={async () => {
+            try { await navigator.clipboard.writeText(pending.reference); setCopied(true); }
+            catch { setError("Không sao chép được mã. Bạn có thể chọn và sao chép trực tiếp."); }
+          }}>{copied ? "Đã sao chép" : "Sao chép nội dung"}</Button>
+          <p className="text-sm text-slate-600">Chuyển đúng số tiền và nội dung trên ứng dụng MoMo. Phút sẽ được cộng sau khi quản trị viên đối chiếu.</p>
+        </> : <Button onClick={() => { setCopied(false); void request(true); }} disabled={busy}>Lấy nội dung chuyển MoMo</Button>
+        : <p className="text-sm text-slate-600">Thanh toán MoMo đang được thiết lập.</p>}
+        {account.order?.paidAt && <p role="status" className="text-sm text-emerald-700">Giao dịch {account.order.reference} đã được xác nhận.</p>}
+      </div>}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    </section>
+  </Card>;
+}

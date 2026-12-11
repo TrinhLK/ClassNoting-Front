@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-const { get, load } = vi.hoisted(() => ({ get: vi.fn(), load: vi.fn() }));
+const { get, load, balance } = vi.hoisted(() => ({ get: vi.fn(), load: vi.fn(), balance: vi.fn() }));
 vi.mock("@/app/lib/firebase-admin", () => ({ getAdminDb: () => ({ collection: () => ({ where: () => ({ limit: () => ({ get }) }) }) }) }));
+vi.mock("@/app/lib/minute-account", () => ({ getMinuteBalance: balance }));
 vi.mock("@/app/lib/meeting-content", () => ({ loadMeetingContent: load }));
 import { GET } from "@/app/api/share/[token]/route";
 import { completeSpeakers } from "@/app/lib/speakers";
 import { mockMeeting, mockSegment } from "@/tests/helpers/fixtures";
 const request = () => GET(new Request("http://localhost/api/share/token"), { params: Promise.resolve({ token: "token" }) });
-beforeEach(() => { vi.clearAllMocks(); load.mockImplementation(async m => ({ ...m, segments: [mockSegment()] })); });
+beforeEach(() => { vi.clearAllMocks(); balance.mockResolvedValue({ canUsePremium: true }); load.mockImplementation(async m => ({ ...m, segments: [mockSegment()] })); });
 describe("public share", () => {
   it("serves full content anonymously and excludes private metadata", async () => {
     get.mockResolvedValue({ docs: [{ id: "m1", data: () => mockMeeting({ userId: "secret", jobId: "internal", shareToken: "token", contentPaged: true }) }] });

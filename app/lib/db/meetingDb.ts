@@ -2,7 +2,7 @@ import { auth as meetingAuth } from "../firebase";
 import { db } from "../firebase";
 import {
   collection, doc, setDoc, getDoc, getDocs, updateDoc, deleteDoc,
-  query, where, limit, onSnapshot,
+  query, where, limit, onSnapshot, runTransaction,
   type QueryConstraint, type QueryDocumentSnapshot
 } from "firebase/firestore";
 import { Segment, Speaker, ChatMessage, MeetingParticipant, RAW_TRANSCRIPT_FILE, RAW_SUMMARY_FILE } from "../mockData";
@@ -11,6 +11,7 @@ import type { ChatStats } from "../chat-stats";
 import { parseTranscriptFile } from "../parser";
 import { MeetingTemplate } from "../templates";
 import { MEETING_STATUS, MeetingStatus, ActionItemStatus } from "../constants";
+import { deleteFieldValue } from "../utils/firestore";
 
 export interface TaskItem {
   completed?: boolean;
@@ -29,6 +30,7 @@ export interface Meeting {
   attendanceObservations?: import("../attendance").AttendanceObservation[];
   contentPaged?: boolean;
   summaryNeedsReview?: boolean;
+  speakerNamingFingerprint?: string;
   refinement?: { status: string; jobId?: string; error?: string };
   id: string;
   userId: string;
@@ -197,6 +199,35 @@ export const updateMeetingProcess = async (id: string, updates: Partial<Meeting>
   await updateDoc(docRef, stripUndefined(updates as unknown as Record<string, unknown>));
 };
 
+export async function finishTranscriptionJob(meeting: Meeting, jobId: string, updates: Partial<Meeting>) {
+  if (meeting.contentPaged && updates.segments && updates.speakers) {
+    const token = await meetingAuth.currentUser?.getIdToken();
+    const response = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/content`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ transcriptionJobId: jobId, segments: updates.segments, speakers: updates.speakers }),
+    });
+    if (response.status === 409) return false;
+    if (!response.ok) throw new Error("Không thể lưu kết quả phiên âm.");
+    return true;
+  }
+
+  const ref = doc(db, COLLECTION_NAME, meeting.id);
+  return runTransaction(db, async transaction => {
+    const current = (await transaction.get(ref)).data() as Meeting | undefined;
+    if (current?.jobId !== jobId || current.status !== MEETING_STATUS.TRANSCRIBING || current.isDeleted) return false;
+    const completed = updates.status === MEETING_STATUS.TRANSCRIBED;
+    transaction.update(ref, {
+      ...updates,
+      ...(completed ? {
+        errorMessage: deleteFieldValue(),
+        summaryNeedsReview: !!current.summary,
+      } : {}),
+    });
+    return true;
+  });
+}
+
 export const toggleTrashMeeting = async (id: string, isDeleted: boolean) => {
   const docRef = doc(db, COLLECTION_NAME, id);
   await updateDoc(docRef, { isDeleted });
@@ -215,13 +246,6 @@ export const updateMeetingTitle = async (id: string, newTitle: string) => {
 export const updateMeetingFolder = async (meetingId: string, folderId: string | null) => {
   const docRef = doc(db, COLLECTION_NAME, meetingId);
   await updateDoc(docRef, { folderId: folderId });
-};
-
-export const generateMeetingShareToken = async (id: string) => {
-  const token = crypto.randomUUID();
-  const docRef = doc(db, COLLECTION_NAME, id);
-  await updateDoc(docRef, { shareToken: token });
-  return token;
 };
 
 export const subscribeToActiveMeetings = (userId: string, onUpdate: (meetings: Meeting[]) => void) => {

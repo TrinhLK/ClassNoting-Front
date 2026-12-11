@@ -45,9 +45,58 @@ describe("POST /api/gemini — retry + validate (bug unknown, test logic mới)"
     fetchMock.mockResolvedValue({ok:true,json:async()=>({choices:[{message:{content:"Biên bản"}}]})});
     const res = await POST(makeRequest({mode:"full", sessionId:"summary-old-meeting", text:"[00:03] [Người nói 2]: Báo cáo đã xong."}));
     expect(res.status).toBe(200);
-    expect(naming.resolve).toHaveBeenCalledWith("old-meeting", "test-user", expect.any(String), expect.any(Function));
+    expect(naming.resolve).toHaveBeenCalledWith("old-meeting", "test-user", expect.any(String), expect.any(Function), expect.any(AbortSignal));
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).messages[0].content).toContain("[Lan]: Báo cáo đã xong.");
   });
+
+  it("continues to write the report if the single speaker naming attempt fails", async () => {
+    naming.resolve.mockImplementation(async (_id, _uid, _text, generate) => generate("Dò tên"));
+    fetchMock.mockResolvedValueOnce({ok:false,status:503,text:async()=>"Busy"});
+    fetchMock.mockResolvedValueOnce({ok:true,json:async()=>({choices:[{message:{content:"Biên bản"}}]})});
+    const res = await POST(makeRequest({mode:"full",sessionId:"summary-old-meeting",text:"[00:03] [Người nói 2]: Nội dung gốc."}));
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).messages[0].content).toContain("[Người nói 2]: Nội dung gốc.");
+  });
+
+  it("starts writing the report after the naming deadline even if the lookup is still pending", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      naming.resolve.mockImplementation(async (_id, _uid, _text, _generate, abortSignal) => {
+        signal = abortSignal;
+        return new Promise(() => {});
+      });
+      fetchMock.mockResolvedValueOnce({ok:true,json:async()=>({choices:[{message:{content:"Biên bản"}}]})});
+      const result = POST(makeRequest({mode:"full",sessionId:"summary-old-meeting",text:"Nội dung gốc."}));
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect((await result).status).toBe(200);
+      expect(signal?.aborted).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["Asia/Ho_Chi_Minh", "23:30, ngày 30/11/2026 - 00:30, ngày 01/12/2026"],
+    ["America/Los_Angeles", "08:30 - 09:30, ngày 30/11/2026"],
+    [undefined, "23:30, ngày 30/11/2026 - 00:30, ngày 01/12/2026"],
+    ["Invalid/Zone", "23:30, ngày 30/11/2026 - 00:30, ngày 01/12/2026"],
+  ])("formats report dates and time ranges for zone %s", async (timeZone, range) => {
+    fetchMock.mockResolvedValue({
+      ok: true, json: async () => ({ choices: [{ message: { content: "Biên bản" } }] }),
+    });
+    const res = await POST(makeRequest({
+      mode: "full", text: "Nội dung cuộc họp",
+      createdAt: Date.parse("2026-11-30T16:30:00Z"), duration: 3600, timeZone,
+    }));
+    expect(res.status).toBe(200);
+    const prompt = JSON.parse(fetchMock.mock.calls[0][1].body).messages[0].content;
+    expect(prompt).toContain(`"${range}"`);
+  });
+
   it("publishes real process stages for the requested report operation", async () => {
     fetchMock.mockImplementation(async () => {
       expect(progressUpdates.mock.calls.at(-1)?.[3]).toBe('generating');
@@ -283,23 +332,19 @@ describe("POST /api/gemini — retry + validate (bug unknown, test logic mới)"
       json: async () => ({ choices: [{ message: { content: "ok" } }] }),
     });
 
-    const ts = new Date(2026, 4, 20, 14, 13, 0).getTime();
     const req = makeRequest({
       text: "T",
       mode: "full",
-      createdAt: ts,
+      createdAt: Date.parse("2026-05-20T07:13:00Z"),
       duration: 900, // 15 phút
+      timeZone: "Asia/Ho_Chi_Minh",
     });
     await POST(req);
 
     const [, opts] = fetchMock.mock.calls[0];
     const body = JSON.parse(opts.body);
     const prompt: string = body.messages[0].content;
-    const expectedStart = new Date(ts);
-    const expectedEnd = new Date(ts + 900 * 1000);
-    const pad2 = (n: number) => n.toString().padStart(2, "0");
-    const expectedStr = `"${pad2(expectedStart.getHours())}:${pad2(expectedStart.getMinutes())} - ${pad2(expectedEnd.getHours())}:${pad2(expectedEnd.getMinutes())}, ngày ${pad2(expectedStart.getDate())}/${pad2(expectedStart.getMonth() + 1)}/${expectedStart.getFullYear()}"`;
-    expect(prompt).toContain(expectedStr);
+    expect(prompt).toContain('"14:13 - 14:28, ngày 20/05/2026"');
   });
 
   it("prompt full mode có rule bắt buộc thay dòng Thời gian bằng chuỗi đã chuẩn bị", async () => {

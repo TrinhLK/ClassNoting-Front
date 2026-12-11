@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { FieldValue } from "@ljoukov/firebase-admin-cloudflare/firestore";
 import { getAdminDb } from "@/app/lib/firebase-admin";
+import { getMinuteBalance } from "@/app/lib/minute-account";
 import { verifyExtensionAuth } from "@/app/lib/extension-auth";
 
 type Context = { params: Promise<{ id: string }> };
 async function handle(req: Request, ctx: Context, remove: boolean) {
-  const auth = remove ? await verifyExtensionAuth(req) : null;
+  const auth = remove || req.headers.has("Authorization") ? await verifyExtensionAuth(req) : null;
   if (auth instanceof NextResponse) return auth;
   const { id } = await ctx.params;
   const ref = getAdminDb().collection("live_sessions").doc(id);
@@ -19,12 +20,14 @@ async function handle(req: Request, ctx: Context, remove: boolean) {
         tx.delete(ref);
         return { status: 200, body: { ok: true } };
       }
+      const canUsePremium = (await getMinuteBalance(data.hostId)).canUsePremium;
+      if (!canUsePremium && auth?.uid !== data.hostId) return { status: 404, body: { error: "Phiên live không được chia sẻ." } };
       // Migrate surviving legacy sessions on public access; never recreate deleted ones.
       if (data.expireAt !== undefined) tx.update(ref, { expireAt: FieldValue.delete() });
       return { status: 200, body: {
         id: snap.id, hostId: data.hostId, title: data.title,
         language: data.language, segments: data.segments || [],
-        summary: data.summary || "", fullSummary: data.fullSummary || "", summarizedAt: data.summarizedAt || null, status: data.status, startedAt: data.startedAt,
+        summary: canUsePremium ? data.summary || "" : "", fullSummary: data.fullSummary || "", summarizedAt: data.summarizedAt || null, status: data.status, startedAt: data.startedAt, canUsePremium,
       } };
     });
     return NextResponse.json(result.body, { status: result.status, headers: { "Cache-Control": "no-store" } });

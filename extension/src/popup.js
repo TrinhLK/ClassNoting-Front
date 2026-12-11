@@ -1,4 +1,6 @@
 /* eslint-disable */
+import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
+
 (function () {
   "use strict";
 
@@ -82,7 +84,7 @@
     if ($("codeVersion")) $("codeVersion").textContent = st.codeVersion || "?";
     $("consentBox").style.display = st.consent ? "none" : "block";
     $("autoStart").checked = st.autoStart !== false && st.consent === true;
-    $("appOrigin").value = st.appOrigin || "";
+    if (document.activeElement !== $("appOrigin")) $("appOrigin").value = st.appOrigin || DEFAULT_APP_ORIGIN;
     const authEl = $("authState");
     if (st.authed) {
       authEl.textContent = st.email || "Đã đăng nhập";
@@ -167,7 +169,7 @@
       const at = mine.lastFlush.at ? new Date(mine.lastFlush.at).toLocaleTimeString("vi-VN") : "?";
       const FLUSH_MSGS = {
         unauthorized: `Đẩy dữ liệu thất bại lúc ${at}: token hết hạn — mở web app, F5 lại tab web để đẩy token mới.`,
-        network: `Đẩy dữ liệu thất bại lúc ${at}: không gọi được server — kiểm tra mạng/Vercel.`,
+        network: `Đẩy dữ liệu thất bại lúc ${at}: không kết nối được EzNoting.`,
       };
       const raw = mine.lastFlush.status || "";
       const msg = FLUSH_MSGS[raw] || `Đẩy dữ liệu thất bại lúc ${at} (mã ${raw}).`;
@@ -178,21 +180,30 @@
   $("consentBtn").addEventListener("click", () => {
     $("autoStart").checked = true;
     chrome.runtime.sendMessage(
-      { type: "CN_SET_SETTINGS", consent: true, autoStart: true, appOrigin: $("appOrigin").value.trim() || undefined },
+      { type: "CN_SET_SETTINGS", consent: true, autoStart: true },
       () => refresh()
     );
   });
 
   $("saveBtn").addEventListener("click", () => {
     const autoStart = $("autoStart").checked;
+    const rawOrigin = $("appOrigin").value.trim();
+    const appOrigin = rawOrigin ? getAllowedAppOrigin(rawOrigin) : DEFAULT_APP_ORIGIN;
+    if (!appOrigin) {
+      showActionMsg(`Địa chỉ máy chủ không được hỗ trợ. Dùng ${DEFAULT_APP_ORIGIN}.`, true);
+      return;
+    }
     chrome.runtime.sendMessage(
       {
         type: "CN_SET_SETTINGS",
         consent: autoStart,
         autoStart,
-        appOrigin: $("appOrigin").value.trim(),
+        appOrigin,
       },
-      () => refresh()
+      (res) => {
+        if (!res?.ok) showActionMsg("Không lưu được cài đặt.", true);
+        refresh();
+      }
     );
   });
 
@@ -202,7 +213,7 @@
     token_expired: "Token hết hạn — mở web app, F5 lại tab web để đẩy token mới, rồi thử lại.",
     bad_link: "Tab này không phải link Google Meet được hỗ trợ.",
     rate_limited: "Bấm quá nhanh — đợi 1 phút rồi thử lại.",
-    server_error: "Server lỗi — kiểm tra Vercel đã deploy bản mới nhất chưa.",
+    server_error: "Máy chủ EzNoting gặp lỗi. Hãy thử lại sau.",
     network: "Không gọi được web app — kiểm tra mạng, rồi Reload extension ở chrome://extensions để nhận quyền host mới.",
     api_failed: "Không tạo được phiên — kiểm tra mạng và địa chỉ web app.",
     auto_off: "Chế độ tự động đang tắt.",
@@ -252,7 +263,7 @@
 
   $("loginBtn").addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "CN_GET_STATE" }, (st) => {
-      chrome.tabs.create({ url: (st && st.appOrigin) || "https://smart-noting.vercel.app" });
+      chrome.tabs.create({ url: getAllowedAppOrigin(st?.appOrigin) || DEFAULT_APP_ORIGIN });
     });
   });
 

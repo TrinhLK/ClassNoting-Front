@@ -48,8 +48,11 @@ export async function finalizeExtSession(
   const empty = counts.segments === 0 && counts.chat === 0 && counts.participants === 0;
 
   if (empty) {
-    await patchExtSession(session.id, { status: "ended" });
-    return { meetingId: null, empty: true, counts };
+    const id = session.meetingId || `ext_${session.id}`;
+    const existing = (await getAdminDb().collection("meetings").doc(id).get()).data();
+    const meetingId = existing?.userId === ownerUid ? id : null;
+    await patchExtSession(session.id, { status: "ended", ...(meetingId ? { meetingId } : {}) });
+    return { meetingId, empty: !meetingId, counts };
   }
 
   const nameOrder: string[] = [];

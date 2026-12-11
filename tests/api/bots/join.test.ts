@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { makeRequest } from "@/tests/helpers/fixtures";
 
+const entitlement = vi.hoisted(() => ({ unlimited: true }));
+vi.mock("@/app/lib/minute-account", () => ({ getMinuteBalance: async () => entitlement }));
+vi.mock("@/app/lib/extension-auth", () => ({
+  verifyExtensionAuth: async (req: Request) => ({ uid: req.headers.get("Authorization")?.replace("Bearer ", "") || "u1" }),
+}));
+
 vi.mock("@/app/lib/firebase-admin", () => ({
   getAdminAuth: vi.fn(),
 }));
@@ -30,12 +36,13 @@ const uniqRequest = (
   options: { headers?: Record<string, string>; ip?: string } = {}
 ) =>
   makeRequest(body, {
-    headers: options.headers,
+    headers: { Authorization: `Bearer ${(body as { userId?: string })?.userId || "u1"}`, ...options.headers },
     ip: options.ip ?? `10.8.8.${++ipCounter}`,
   });
 
 beforeEach(() => {
   fetchMock.mockReset();
+  entitlement.unlimited = true;
   vi.stubGlobal("fetch", fetchMock);
   process.env.MEETINGBAAS_API_KEY = "test-meetingbaas-key";
   process.env.NEXT_PUBLIC_APP_URL = "http://localhost:3000";
@@ -47,6 +54,13 @@ describe("POST /api/bots/join — validate input + MeetingBaas call (bug 3.5)", 
   beforeEach(async () => {
     const mod = await import("@/app/api/bots/join/route");
     POST = mod.POST;
+  });
+
+  it("chỉ cho tài khoản không giới hạn gọi bot ghi nền", async () => {
+    entitlement.unlimited = false;
+    const response = await POST(uniqRequest({ meetingUrl: "https://meet.google.com/abc-defg-hij", userId: "u1" }));
+    expect(response.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("trả 400 khi thiếu meetingUrl", async () => {
@@ -127,6 +141,7 @@ describe("POST /api/bots/join — validate input + MeetingBaas call (bug 3.5)", 
       "https://teams.microsoft.com/l/meetup-join/abc/0?context=x",
     ]) {
       fetchMock.mockReset();
+  entitlement.unlimited = true;
       const req = uniqRequest({ meetingUrl, userId: "u1" });
       const res = await POST(req);
       expect(res.status).toBe(400);
@@ -194,6 +209,7 @@ describe("POST /api/bots/join — validate input + MeetingBaas call (bug 3.5)", 
       expect(res.status).toBe(200);
     }
     fetchMock.mockReset();
+  entitlement.unlimited = true;
     fetchMock.mockResolvedValueOnce({
       ok: true,
       json: async () => ({ success: true, data: { bot_id: "bot_x" } }),

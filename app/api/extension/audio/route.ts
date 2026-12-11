@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { verifyExtensionAuth } from "@/app/lib/extension-auth";
+import { getMinuteBalance } from "@/app/lib/minute-account";
 import { getExtSession } from "@/app/lib/ext-sessions";
 import { getAdminDb, getAdminStorage } from "@/app/lib/firebase-admin";
 
@@ -17,6 +18,9 @@ export async function POST(req: Request) {
   const session = await getExtSession(sessionId);
   if (!session || session.ownerUid !== auth.uid) return NextResponse.json({ error: "Not found" }, { status: 404 });
   if (session.status !== "live") return NextResponse.json({ error: "Session ended" }, { status: 409 });
+  if (!(await getMinuteBalance(auth.uid)).unlimited) {
+    return NextResponse.json({ error: "Hãy dùng trình ghi âm trên noting.io.vn để áp dụng số phút." }, { status: 402 });
+  }
   const bytes = Buffer.from(await audio.arrayBuffer());
   if (bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WAVE" ||
       bytes.readUInt16LE(20) !== 1 || bytes.readUInt16LE(22) !== 1 || bytes.readUInt32LE(24) !== 16000 || bytes.readUInt16LE(34) !== 16)

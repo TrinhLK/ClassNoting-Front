@@ -104,9 +104,10 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
         setLoading(true);
         setStatus("joining");
         try {
+            const token = await user.getIdToken();
             const res = await fetch("/api/bots/join", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
                 body: JSON.stringify({
                     meetingUrl: url,
                     userId: user.uid,

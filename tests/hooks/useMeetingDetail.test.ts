@@ -2,10 +2,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { mockMeeting, mockSegment, mockSpeaker } from "@/tests/helpers/fixtures";
 
-const generateMeetingShareTokenMock = vi.fn(async () => "share-token-xyz");
+const checkMeetingPremiumMock = vi.fn(async () => ({ ok: true, token: "share-token-xyz" }));
 
-vi.mock("@/app/lib/db", () => ({
-  generateMeetingShareToken: (...args: unknown[]) => generateMeetingShareTokenMock(...args),
+vi.mock("@/app/lib/minute-client", () => ({
+  checkMeetingPremium: (...args: unknown[]) => checkMeetingPremiumMock(...args),
 }));
 
 import { useMeetingDetail } from "@/app/hooks/useMeetingDetail";
@@ -13,8 +13,8 @@ import type { MeetingTemplate } from "@/app/lib/templates";
 
 describe("useMeetingDetail — share + summarize hook", () => {
   beforeEach(() => {
-    generateMeetingShareTokenMock.mockReset();
-    generateMeetingShareTokenMock.mockResolvedValue("share-token-xyz");
+    checkMeetingPremiumMock.mockReset();
+    checkMeetingPremiumMock.mockResolvedValue({ ok: true, token: "share-token-xyz" });
   });
 
   it("khởi tạo state từ initialMeeting", () => {
@@ -34,6 +34,7 @@ describe("useMeetingDetail — share + summarize hook", () => {
         .spyOn(navigator, "clipboard", "get")
         .mockReturnValue({ writeText: writeTextMock } as any);
 
+      checkMeetingPremiumMock.mockResolvedValueOnce({ ok: true, token: "existing-token" });
       const meeting = mockMeeting({ shareToken: "existing-token" });
       const toast = { success: vi.fn(), info: vi.fn(), error: vi.fn() };
 
@@ -43,7 +44,7 @@ describe("useMeetingDetail — share + summarize hook", () => {
         await result.current.handleShare();
       });
 
-      expect(generateMeetingShareTokenMock).not.toHaveBeenCalled();
+      expect(checkMeetingPremiumMock).toHaveBeenCalledWith(meeting.id, "share");
       expect(writeTextMock).toHaveBeenCalledWith(
         expect.stringContaining("/share/existing-token")
       );
@@ -67,7 +68,7 @@ describe("useMeetingDetail — share + summarize hook", () => {
         await result.current.handleShare();
       });
 
-      expect(generateMeetingShareTokenMock).toHaveBeenCalledWith(meeting.id);
+      expect(checkMeetingPremiumMock).toHaveBeenCalledWith(meeting.id, "share");
       expect(writeTextMock).toHaveBeenCalledWith(
         expect.stringContaining("/share/share-token-xyz")
       );
@@ -76,7 +77,7 @@ describe("useMeetingDetail — share + summarize hook", () => {
     });
 
     it("báo lỗi và không copy link khi generateShareToken fail", async () => {
-      generateMeetingShareTokenMock.mockRejectedValueOnce(new Error("DB down"));
+      checkMeetingPremiumMock.mockRejectedValueOnce(new Error("DB down"));
 
       const writeTextMock = vi.fn(async () => "");
       const clipboardSpy = vi
@@ -85,7 +86,6 @@ describe("useMeetingDetail — share + summarize hook", () => {
 
       const meeting = mockMeeting({ id: "fallback-id", shareToken: undefined });
       const toast = { success: vi.fn(), info: vi.fn(), error: vi.fn() };
-      const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
       const { result } = renderHook(() => useMeetingDetail(meeting, undefined, undefined, toast));
 
@@ -95,9 +95,7 @@ describe("useMeetingDetail — share + summarize hook", () => {
 
       expect(writeTextMock).not.toHaveBeenCalled();
       expect(toast.error).toHaveBeenCalled();
-      expect(consoleSpy).toHaveBeenCalled();
 
-      consoleSpy.mockRestore();
       clipboardSpy.mockRestore();
     });
 

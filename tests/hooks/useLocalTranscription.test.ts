@@ -108,6 +108,18 @@ describe("useLocalTranscription — WebSocket reconnect", () => {
     restoreGlobal("AudioContext", originalAcDesc);
   });
 
+  it("requests shorter ASR frames and pauses for Meet recordings", async () => {
+    const createProcessor = vi.spyOn(MockAudioContext.prototype, "createScriptProcessor");
+    try {
+      const { result } = renderHook(() => useLocalTranscription(undefined, undefined, { meetRecording: true }));
+      await act(async () => result.current.startListening(fakeStream));
+      expect(createProcessor).toHaveBeenCalledWith(4096, 1, 1);
+      expect(new URL(lastInstance().url).searchParams.get("pause_seconds")).toBe("0.5");
+    } finally {
+      createProcessor.mockRestore();
+    }
+  });
+
   it("keeps complete interim text, repeated finals, and the final flush on pause/resume", async () => {
     const onFinal = vi.fn();
     const { result } = renderHook(() => useLocalTranscription(onFinal), {
@@ -187,6 +199,12 @@ describe("useLocalTranscription — WebSocket reconnect", () => {
     expect(result.current.isListening).toBe(false);
     expect(onPermanentError).toHaveBeenCalledTimes(1);
     expect(onPermanentError).toHaveBeenCalledWith(1006);
+
+    act(() => result.current.retryConnection());
+    expect(MockWebSocket.instances.length).toBe(7);
+    act(() => lastInstance().simulateOpen());
+    expect(result.current.isListening).toBe(true);
+    expect(result.current.connectionError).toBeNull();
   });
 
   it("kết nối lại thành công -> xóa banner và reset bộ đếm retry", async () => {

@@ -131,7 +131,7 @@ export const getDraftFull = async (draftId: string): Promise<{ meta: Meeting, au
         if (!meta) return null;
 
         // Use webm for MediaRecorder compatibility
-        const audioBlob = new Blob(chunks, { type: 'audio/webm' });
+        const audioBlob = new Blob(chunks, { type: chunks[0]?.type || "audio/webm" });
         return { meta: meta as unknown as Meeting, audioBlob };
 
     } catch (e) {

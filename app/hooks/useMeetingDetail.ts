@@ -1,11 +1,12 @@
 "use client";
 import { meetingEvidence } from "../lib/meeting-evidence";
 import { useState, useCallback, useEffect } from "react";
-import { Meeting, generateMeetingShareToken } from "../lib/db";
+import type { Meeting } from "../lib/db";
+import { checkMeetingPremium } from "../lib/minute-client";
 import type { MeetingTemplate } from "../lib/templates";
 import { meetingTemplateInstruction } from "../lib/templates";
 
-export type MeetingTab = "transcript" | "summary" | "chat";
+export type MeetingTab = "transcript" | "summary" | "chat" | "participants";
 
 export function useMeetingDetail(
   initialMeeting: Meeting,
@@ -24,20 +25,15 @@ export function useMeetingDetail(
   const [filteredSpeakerId, setFilteredSpeakerId] = useState<string | null>(null);
 
   const handleShare = useCallback(async () => {
-    let shareId = meeting.shareToken;
-    if (!shareId) {
-      try {
-        shareId = await generateMeetingShareToken(meeting.id);
-        setMeeting({ ...meeting, shareToken: shareId });
-      } catch (e) {
-        console.error("Lỗi sinh share token", e);
-        toast?.error("Không thể tạo link chia sẻ. Vui lòng thử lại.");
-        return;
-      }
+    try {
+      const { token } = await checkMeetingPremium(meeting.id, "share");
+      if (!token) throw new Error("Không tạo được link chia sẻ.");
+      const url = `${window.location.origin}/share/${token}`;
+      await navigator.clipboard.writeText(url);
+      toast?.success("Đã copy link chia sẻ.");
+    } catch (error) {
+      toast?.error(error instanceof Error ? error.message : "Không thể tạo link chia sẻ.");
     }
-    const shareUrl = `${window.location.origin}/share/${shareId}`;
-    await navigator.clipboard.writeText(shareUrl);
-    toast?.success("Đã copy link chia sẻ: " + shareUrl);
   }, [meeting, toast]);
 
   const handleSummarizeRequest = useCallback((template: MeetingTemplate) => {

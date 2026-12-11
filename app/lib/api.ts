@@ -3,6 +3,7 @@ import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { storage, auth } from "./firebase";
 import { parseAiJson } from "./json-parser";
 import { isValidAiSessionId } from "./ai-session";
+import { getLocalReportTimeZone } from "./reports/report-time";
 async function transcriptionRequest(body?: Record<string, unknown>, jobId?: string) {
   const token = await auth.currentUser?.getIdToken();
   if (!token) throw new Error("Vui lòng đăng nhập để phiên âm.");
@@ -10,9 +11,15 @@ async function transcriptionRequest(body?: Record<string, unknown>, jobId?: stri
     method: body ? "POST" : "GET",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     ...(body ? { body: JSON.stringify(body) } : {}),
+    ...(jobId ? { signal: AbortSignal.timeout(20_000) } : {}),
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Không thể gọi dịch vụ phiên âm.");
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data || (jobId && typeof data.status !== "string")) {
+    throw Object.assign(new Error(data?.error || "Không thể gọi dịch vụ phiên âm."), {
+      status: response.status,
+      code: data?.code,
+    });
+  }
   return data;
 }
 
@@ -59,9 +66,13 @@ export async function postGemini(body: Record<string, unknown> & { sessionId: st
       const err = new Error(data.error || `HTTP ${response.status}`);
       (err as any).status = response.status;
       (err as any).code = data.code;
-      if (data.settingsUrl && ["PERSONAL_AI_ERROR", "AI_KEY_REQUIRED", "AI_CONFIG"].includes(data.code) && typeof window !== "undefined") {
+      if (data.settingsUrl && ["PERSONAL_AI_ERROR", "PREMIUM_MINUTES_REQUIRED", "AI_CONFIG"].includes(data.code) && typeof window !== "undefined") {
         const { toast } = await import("sonner");
-        toast.error(data.error, { id: "ai-account", action: { label: "Thiết lập Gemini", onClick: () => window.location.assign("/settings#gemini") } });
+        const needsMinutes = data.code === "PREMIUM_MINUTES_REQUIRED";
+        toast.error(data.error, { id: "ai-account", action: {
+          label: needsMinutes ? "Xem số dư phút" : "Thiết lập Gemini",
+          onClick: () => window.location.assign(needsMinutes ? "/settings#minutes" : "/settings#gemini"),
+        } });
       }
       throw err;
     }
@@ -182,6 +193,7 @@ export const requestSummary = async (
       meetingObjectives: objectives,
       createdAt: createdAt,
       duration: duration,
+      timeZone: getLocalReportTimeZone(),
       summaryOperationId,
     });
 
@@ -262,7 +274,7 @@ export interface RunPodJobStatus {
   id?: string;
   status: string;
   output?: {
-    transcript?: string;
+    transcript?: string | Record<string, unknown>[];
     segments?: Record<string, unknown>[];
     [key: string]: unknown;
   };
@@ -271,14 +283,8 @@ export interface RunPodJobStatus {
 }
 
 // --- HÀM 4: CHECK TRẠNG THÁI JOB ---
-export const checkJobStatusOnce = async (jobId: string): Promise<RunPodJobStatus> => {
-  try {
-    return await transcriptionRequest(undefined, jobId);
-  } catch (error) {
-    console.error("Lỗi check status:", error);
-    return { status: "FAILED", error: "Network error" };
-  }
-};
+export const checkJobStatusOnce = (jobId: string): Promise<RunPodJobStatus> =>
+  transcriptionRequest(undefined, jobId);
 
 // --- HÀM 5: HYBRID TRANSCRIPTION (RunPod Serverless) ---
 export const startHybridTranscriptionJob = async (audioUrl: string, diarization: Record<string, unknown>[], language: "vi" | "en" = "vi"): Promise<string> => {

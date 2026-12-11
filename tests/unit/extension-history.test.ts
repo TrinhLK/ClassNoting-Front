@@ -41,9 +41,9 @@ it("persists all attendance snapshots through retries, preview bounds and meetin
   const session = await createExtSession({ownerUid:"u",provider:"meet",meetingUrl:"x",title:"presence"});
   const observations=Array.from({length:120},(_,i)=>({id:`o${i}`,at:i*5000,complete:true,participants:[{id:"a",name:"An"}]}));
   await patchExtSession(session.id,{attendanceObservations:observations});
-  await patchExtSession(session.id,{attendanceObservations:observations});
+  await patchExtSession(session.id,{attendanceObservations:observations.slice(0, 30).reverse()});
   const preview=(await getExtSession(session.id))!;
-  expect(preview.attendanceObservations).toHaveLength(1);
+  expect(preview.attendanceObservations).toEqual([observations.at(-1)]);
   const full=await loadExtHistory(preview);
   expect(full.attendanceObservations).toHaveLength(120);
   expect(full.participants).toEqual([{id:"a",name:"An"}]);

@@ -3,10 +3,9 @@
  * background.js — Service worker (MV3 module): phát hiện tab họp, quản lý
  * session, gom batch events, mở ghi âm web, tự end khi rời phòng.
  */
-// Đổi theo manifest.json mỗi build — popup/diag hiện số này để biết chắc
-// cả 3 mảnh (popup/background/content) có đồng bộ không.
-const CODE_VERSION = "0.5.0";
-const DEFAULT_APP_ORIGIN = "https://noting.io.vn";
+import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
+
+const CODE_VERSION = chrome.runtime.getManifest().version;
 const FLUSH_MS = 2000;
 const HEARTBEAT_TIMEOUT_MS = 2 * 60 * 1000;
 
@@ -17,7 +16,7 @@ const notifiedNoAuth = new Set();
 async function getSettings() {
   const s = await chrome.storage.sync.get(["appOrigin", "autoStart", "consent"]);
   return {
-    appOrigin: (s.appOrigin || DEFAULT_APP_ORIGIN).replace(/\/$/, ""),
+    appOrigin: getAllowedAppOrigin(s.appOrigin) || DEFAULT_APP_ORIGIN,
     autoStart: s.autoStart !== false,
     consent: s.consent === true,
   };
@@ -666,12 +665,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg?.type === "CN_SET_SETTINGS") {
     const patch = {};
-    if (typeof msg.appOrigin === "string" && msg.appOrigin.trim() !== "") {
-      patch.appOrigin = msg.appOrigin.trim().replace(/\/$/, "");
+    if (typeof msg.appOrigin === "string") {
+      const origin = msg.appOrigin.trim() ? getAllowedAppOrigin(msg.appOrigin) : DEFAULT_APP_ORIGIN;
+      if (!origin) {
+        sendResponse({ ok: false });
+        return false;
+      }
+      patch.appOrigin = origin;
     }
     if (typeof msg.autoStart === "boolean") patch.autoStart = msg.autoStart;
     if (typeof msg.consent === "boolean") patch.consent = msg.consent;
-    chrome.storage.sync.set(patch).then(() => sendResponse({ ok: true }));
+    chrome.storage.sync.set(patch).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
     return true;
   }
   // Trạng thái thu audio realtime do offscreen báo về (để popup hiện,

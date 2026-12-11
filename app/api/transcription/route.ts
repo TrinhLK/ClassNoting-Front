@@ -42,7 +42,12 @@ export async function GET(req: Request) {
   try {
     if (!await ownsRunpodJob(user.uid, id)) return json({ error: "Not found" }, 404);
     return json(await getRunpodJob(id));
-  } catch {
+  } catch (error) {
+    const upstreamStatus = (error as { upstreamStatus?: number })?.upstreamStatus;
+    if (upstreamStatus === 404 || upstreamStatus === 410) {
+      return json({ error: "RunPod không còn kết quả cho tác vụ này.", code: "ASR_RESULT_UNAVAILABLE" }, 410);
+    }
+    console.warn("[transcription] Status lookup failed", { jobId: id, upstreamStatus });
     return json({ error: "Không thể lấy trạng thái phiên âm." }, 502);
   }
 }

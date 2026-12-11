@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "EzNoting",
-  "version": "0.5.0",
+  "version": "0.5.1",
+  "homepage_url": "https://noting.io.vn/extension",
   "description": "Thu thập người tham gia và chat Google Meet, mở ghi âm tab và STT realtime trên EzNoting.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -13,9 +14,7 @@
   ],
   "host_permissions": [
     "https://meet.google.com/*",
-    "https://smart-noting.vercel.app/*",
     "https://noting.io.vn/*",
-    "https://*.noting.io.vn/*",
     "http://localhost:3000/*",
     "http://localhost:6789/*"
   ],
@@ -49,9 +48,7 @@
     "matches": [
       "http://localhost:3000/*",
       "http://localhost:6789/*",
-      "https://smart-noting.vercel.app/*",
-      "https://noting.io.vn/*",
-      "https://*.noting.io.vn/*"
+      "https://noting.io.vn/*"
     ]
   }
 }

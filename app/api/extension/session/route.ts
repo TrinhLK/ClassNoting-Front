@@ -3,6 +3,7 @@ import { checkRateLimit } from "@/app/lib/rate-limit";
 import { verifyExtensionAuth } from "@/app/lib/extension-auth";
 import { getOrCreateLiveSession } from "@/app/lib/ext-sessions";
 import { endStaleSessions } from "@/app/lib/ext-finalize";
+import { getMinuteBalance } from "@/app/lib/minute-account";
 import { detectProvider, defaultMeetingTitle } from "@/app/lib/meeting-links";
 
 export const dynamic = "force-dynamic";
@@ -49,6 +50,10 @@ export async function POST(req: Request) {
   try {
     // ID xác định theo (user, link, ngày) + create-if-absent: hai request đua
     // nhau (nháy đúp nút) thì một thắng, một nhận lại session cũ — hết trùng.
+    const balance = await getMinuteBalance(auth.uid);
+    if (!balance.unlimited && balance.freeMs + balance.paidMs <= 0) {
+      return NextResponse.json({ error: "Hết phút ghi âm.", code: "RECORDING_MINUTES_EXHAUSTED" }, { status: 402 });
+    }
     const { session, reused } = await getOrCreateLiveSession({
       ownerUid: auth.uid,
       meetingUrl,

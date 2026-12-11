@@ -11,6 +11,7 @@ import { parseAiJson } from "@/app/lib/json-parser";
 import { isValidAiSessionId } from "@/app/lib/ai-session";
 import { verifyExtensionAuth } from "@/app/lib/extension-auth";
 import { authorizeAiUsage, AiAccountError, AI_SETTINGS_URL } from "@/app/lib/ai-account";
+import { meetingReportTime, resolveReportTimeZone } from "@/app/lib/reports/report-time";
 
 export const maxDuration = 300;
 
@@ -31,6 +32,7 @@ const FALLBACK_MODELS = ["gemini-3.6-flash"];
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+const SUMMARY_NAMING_TIMEOUT_MS = 15_000;
 
 type DiagnosticContext = { requestId: string; mode: string };
 
@@ -49,7 +51,7 @@ function tokenUsage(usage: any) {
   return result;
 }
 
-async function generateWithRetry(prompt: string, model: string, mode: string, sessionId: string, diagnostic: DiagnosticContext, apiKey: string, retries = 3) {
+async function generateWithRetry(prompt: string, model: string, mode: string, sessionId: string, diagnostic: DiagnosticContext, apiKey: string, retries = 3, signal?: AbortSignal) {
   for (let attempt = 1; attempt <= retries; attempt++) {
     const startedAt = performance.now();
     const metadata = { requestedModel: model, attempt };
@@ -61,7 +63,7 @@ async function generateWithRetry(prompt: string, model: string, mode: string, se
     logDiagnostic("attempt_start", diagnostic, metadata);
     try {
       const response = await fetch(`${BASE_URL}/chat/completions`, {
-        ...(mode === 'docx_fill' ? {signal:AbortSignal.timeout(60000)} : {}),
+        signal: signal ?? (mode === 'docx_fill' ? AbortSignal.timeout(60000) : undefined),
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -70,7 +72,7 @@ async function generateWithRetry(prompt: string, model: string, mode: string, se
         body: JSON.stringify({
           model: model,
           messages: [{ role: "user", content: prompt }],
-          max_tokens: 32768,
+          max_tokens: signal && mode === "speaker_names" ? 4096 : 32768,
           ...(mode === 'docx_fill' ? {reasoning_effort:'low',response_format:WORD_PLAN_RESPONSE_FORMAT} : {}),
         }),
       });
@@ -168,7 +170,7 @@ export async function POST(req: Request) {
   let access: Awaited<ReturnType<typeof authorizeAiUsage>> | undefined;
   let reportStage: (stage: SummaryStage) => Promise<void> = async () => {};
   try {
-    let { text, mode, sessionId, aiMeeting, dateContext, previousSummary, departments, teams, question, history, templateStructure, meetingObjectives, placeholders, context, duration, createdAt, wordSlots, summaryOperationId, wordPlanVersion } = await req.json();
+    let { text, mode, sessionId, aiMeeting, dateContext, previousSummary, departments, teams, question, history, templateStructure, meetingObjectives, placeholders, context, duration, createdAt, timeZone, wordSlots, summaryOperationId, wordPlanVersion } = await req.json();
     if (templateStructure !== undefined && (typeof templateStructure !== "string" || templateStructure.length > 100_000)) {
       return NextResponse.json({ error: "Mẫu biên bản không hợp lệ hoặc quá dài." }, { status: 400 });
     }
@@ -189,11 +191,15 @@ export async function POST(req: Request) {
     if (mode === "docx_fill" && (!validWordSlots(wordSlots) || typeof text !== "string" || text.length > 200000)) {
       return NextResponse.json({ error: "Mẫu Word hoặc nội dung biên bản không hợp lệ." }, { status: 400 });
     }
+    const authorizationStarted = performance.now();
     const auth = await verifyExtensionAuth(req);
     if (auth instanceof NextResponse) return auth;
     const inferredMeeting = sessionId.startsWith("summary-") || sessionId.startsWith("tasks-")
       ? { kind: "meeting", id: sessionId.replace(/^(summary|tasks)-/, "") } : undefined;
-    access = await authorizeAiUsage(auth.uid, aiMeeting || inferredMeeting, requestId);
+    access = await authorizeAiUsage(auth.uid, aiMeeting || inferredMeeting);
+    if (mode === "full") {
+      logDiagnostic("summary_authorized", { requestId, mode }, { durationMs: performance.now() - authorizationStarted });
+    }
     if (mode === 'full' && inferredMeeting && typeof summaryOperationId === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(summaryOperationId)) {
       reportStage = async stage => {
         try { await updateSummaryStage(inferredMeeting.id, auth.uid, summaryOperationId, stage); }
@@ -202,7 +208,6 @@ export async function POST(req: Request) {
       await reportStage('naming');
     }
     const complete = async (summary: string) => {
-      await access!.finish(true);
       return NextResponse.json({ summary });
     };
 
@@ -224,7 +229,6 @@ export async function POST(req: Request) {
 
     if (mode === "speaker_names") {
       if (aiMeeting?.kind !== "meeting" || typeof aiMeeting.id !== "string") {
-        await access.finish(false);
         return NextResponse.json({ error: "Thiếu cuộc họp cần xác định người nói" }, { status: 400 });
       }
       await resolveSpeakerNames(aiMeeting.id, auth.uid, "", prompt =>
@@ -415,8 +419,26 @@ export async function POST(req: Request) {
       `;
     } else {
       if (inferredMeeting) {
-        text = await resolveSpeakerNames(inferredMeeting.id, auth.uid, text, prompt =>
-          generateWithFallback(prompt, chosenModels, mode, `${sessionId.slice(0, 110)}-speakers`, requestId, access!.apiKey));
+        const startedAt = performance.now();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), SUMMARY_NAMING_TIMEOUT_MS);
+        const deadline = new Promise<string>(resolve => {
+          controller.signal.addEventListener("abort", () => resolve(text), { once: true });
+        });
+        const diagnostic = { requestId, mode: "speaker_names" };
+        try {
+          const namedText = resolveSpeakerNames(inferredMeeting.id, auth.uid, text, prompt =>
+            generateWithRetry(prompt, chosenModels[0], "speaker_names", sessionId, diagnostic, access!.apiKey, 1, controller.signal),
+          controller.signal);
+          text = await Promise.race([namedText, deadline]);
+          logDiagnostic("summary_speakers_prepared", { requestId, mode }, {
+            durationMs: performance.now() - startedAt, timedOut: controller.signal.aborted,
+          });
+        } catch {
+          logDiagnostic("summary_speakers_skipped", { requestId, mode }, { durationMs: performance.now() - startedAt });
+        } finally {
+          clearTimeout(timer);
+        }
       }
       const structureInstruction = templateStructure || `
       # BIÊN BẢN TÓM TẮT CUỘC HỌP
@@ -467,37 +489,19 @@ export async function POST(req: Request) {
         ? `\n🎯 MỤC TIÊU CUỘC HỌP (TRỌNG TÂM CẦN BÁM SÁT):\nNgười dùng yêu cầu bạn đặc biệt tập trung tóm tắt và làm nổi bật các nội dung/thảo luận/quyết định có liên quan đến các mục tiêu dưới đây:\n"""\n${meetingObjectives}\n"""\n`
         : "";
 
-      const pad2 = (n: number) => n.toString().padStart(2, "0");
-      const startTs = typeof createdAt === "number" && !isNaN(createdAt) ? createdAt : null;
-      const startDate = startTs ? new Date(startTs) : (dateContext ? new Date(dateContext) : null);
-      const startTimeStr = startDate && !isNaN(startDate.getTime())
-        ? `${pad2(startDate.getHours())}:${pad2(startDate.getMinutes())}`
-        : "không rõ";
-      const dateStr = startDate && !isNaN(startDate.getTime())
-        ? `${pad2(startDate.getDate())}/${pad2(startDate.getMonth() + 1)}/${startDate.getFullYear()}`
-        : "";
-      const endDate = startDate && duration && !isNaN(startDate.getTime())
-        ? new Date(startDate.getTime() + duration * 1000)
-        : null;
-      const endTimeStr = endDate
-        ? `${pad2(endDate.getHours())}:${pad2(endDate.getMinutes())}`
-        : "không rõ";
-      const fullTimeStr = startDate && !isNaN(startDate.getTime())
-        ? `${startTimeStr} - ${endTimeStr}, ngày ${dateStr}`
-        : "không rõ";
-      const startDateContextStr = startDate && !isNaN(startDate.getTime())
-        ? startDate.toLocaleString("vi-VN")
-        : dateContext || "không rõ";
+      const reportTimeZone = resolveReportTimeZone(timeZone);
+      const reportTime = meetingReportTime(createdAt, duration, dateContext, reportTimeZone);
 
       prompt = `
       Bạn là thư ký cuộc họp. Hãy lập biên bản tóm tắt bằng tiếng Việt. Nếu có báo cáo ví dụ, ưu tiên văn phong, cách triển khai câu/đoạn và mức độ trang trọng tương tự mẫu; nếu chỉ có khung, dùng văn phong hành chính khách quan, rõ ý, mạch lạc, tiết chế. Luôn bảo đảm trung thực với cuộc họp mới, không cường điệu hoặc đưa nhận định chủ quan.
       ${durationHint}
       ${objectivesPrompt}
       THÔNG TIN CUỘC HỌP:
-      - Thời gian bắt đầu: ${startDateContextStr}.
+      - Múi giờ hiển thị: ${reportTimeZone}.
+      - Thời gian bắt đầu: ${reportTime.start}.
       - Thời lượng: ${duration ? `${Math.floor(duration / 60)} phút ${duration % 60} giây` : "không rõ"}.
-      - Thời gian kết thúc: ${endTimeStr}.
-      - Chuỗi thời gian chuẩn để fill vào template (nếu template có dòng "- **Thời gian:** HH:mm - HH:mm, ngày dd/mm/yyyy"): "${fullTimeStr}".
+      - Thời gian kết thúc: ${reportTime.end}.
+      - Chuỗi thời gian chuẩn để điền vào dòng "Thời gian" trong mẫu: "${reportTime.range}".
       (Dùng thời gian bắt đầu để quy đổi các cụm từ chỉ thời gian tương đối trong transcript như "ngày mai", "thứ 2 tới", "tuần sau" thành ngày cụ thể.)
 
       NGUYÊN TẮC TƯ DUY (KHÔNG IN RA):
@@ -560,16 +564,15 @@ export async function POST(req: Request) {
 
   } catch (error: any) {
     await reportStage('failed');
-    try { await access?.finish(false); } catch { /* Lease expires if Firestore is unavailable. */ }
     console.error("[gemini]", { event: "route_failure", requestId });
     if (error instanceof AiAccountError) {
-      return NextResponse.json({ error: error.message, code: error.code, settingsUrl: AI_SETTINGS_URL }, { status: error.status });
+      return NextResponse.json({ error: error.message, code: error.code, settingsUrl: error.code === "PREMIUM_MINUTES_REQUIRED" ? "/settings#minutes" : AI_SETTINGS_URL }, { status: error.status });
     }
     const personal = access?.personal;
     const status = personal && [400, 401, 403, 429].includes(error.status) ? 422 : 503;
     const errorMessage = personal && status === 422
       ? "Gemini API key riêng không hợp lệ, chưa có quyền dùng model hoặc hết hạn mức. Hãy kiểm tra key và project trong Thiết lập tài khoản. Hệ thống không chuyển sang key dùng chung."
-      : "AI tạm thời không xử lý được. Vui lòng thử lại sau; lượt miễn phí chưa được tính.";
+      : "AI tạm thời không xử lý được. Vui lòng thử lại sau.";
     return NextResponse.json({ error: errorMessage, code: personal ? "PERSONAL_AI_ERROR" : "AI_UNAVAILABLE", settingsUrl: AI_SETTINGS_URL }, { status });
   }
 }

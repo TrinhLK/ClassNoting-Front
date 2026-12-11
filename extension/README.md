@@ -61,7 +61,7 @@ Họp mở: để trống để bot vào như khách.
 - Nút Bắt đầu bị khóa 1 lúc là bình thường (chống nháy đúp tạo trùng phiên).
 
 - Popup báo lỗi kèm HTTP status: `401` → token hết hạn (mở web app, F5 tab web);
-  `400` → tab không phải link Meet; `429` → đợi 1 phút; `5xx` → kiểm tra Vercel deploy;
+  `400` → tab không phải link Meet; `429` → đợi 1 phút; `5xx` → kiểm tra máy chủ EzNoting;
   `network` → kiểm tra mạng + Reload extension ở `chrome://extensions` (nhận host_permissions).
 - Console báo CORS/preflight: 99% là chưa Reload extension sau khi sửa manifest.
 - Popup hiện "Không có" dù dashboard có phiên live: service worker vừa restart
@@ -86,14 +86,15 @@ Họp mở: để trống để bot vào như khách.
 
 - Chạy `python3 scripts/package-extension.py` từ gốc repo. ZIP và SHA-256 ở
   `artifacts/chrome-web-store/`; thư mục này không đưa vào Git.
-- ZIP bỏ `localhost` và wildcard `*.noting.io.vn`, chỉ chứa mã runtime và icon.
+- ZIP chỉ cấp quyền host cho Google Meet và `noting.io.vn`. Địa chỉ web cũ
+  trong cài đặt đã đồng bộ tự động được thay bằng máy chủ mặc định khi sử dụng.
 - Bản 0.4.6 không xin quyền `tabs`; host Meet và `activeTab` cung cấp quyền đọc
   metadata cần thiết cho các tab thuộc phạm vi tính năng.
 - ID được Store cấp: `dgiijpohmfieghplibimafomgajafmfl`. Web hỗ trợ ID Store và ID dev
   trong `NEXT_PUBLIC_EXTENSION_ID` để giữ cầu đăng nhập khi phát hành.
 - Hồ sơ: [mô tả và khai báo quyền](../docs/chrome-web-store/listing.vi.md).
-- Hướng dẫn công khai: `https://smart-noting.vercel.app/extension`;
-  quyền riêng tư: `https://smart-noting.vercel.app/privacy`.
+- Hướng dẫn công khai: `https://noting.io.vn/extension`;
+  quyền riêng tư: `https://noting.io.vn/privacy`.
 - Chỉ bật `EXTENSION_STORE_PUBLISHED` trong `app/lib/extension-config.ts` sau khi
   kiểm tra trang Store thực sự công khai. Tải ZIP lên hoặc gửi duyệt chưa phải là đã publish.
 

@@ -128,7 +128,7 @@ Sửa `.env.local`, điền các giá trị thật (xem chi tiết ở [Cấu h�
 npm run dev
 ```
 
-Mở [http://localhost:3000](http://localhost:3000).
+Trên macOS, lệnh này tự mở [http://localhost:3000](http://localhost:3000) trong Google Chrome khi máy chủ sẵn sàng. Dùng `npm run dev:server` để chỉ khởi động máy chủ.
 
 ### Bước 4: Build production
 
@@ -166,14 +166,15 @@ Xem [`.env.example`](./.env.example) để có example đầy đủ cho từng b
 ## 🏃 Scripts
 
 ```bash
-npm run dev              # Start Next.js dev server (port 3000)
+npm run dev              # Start Next.js and open Google Chrome on macOS
+npm run dev:server       # Start Next.js dev server only (port 3000)
 npm run build            # Production build
 npm run lint              # ESLint
 npm test                 # Run Vitest unit tests
 npm run test:watch       # Vitest watch mode
 npm run test:coverage    # Vitest with coverage report
 npm run test:ui          # Vitest UI
-npm run test:e2e         # Run Playwright E2E tests
+npm run test:e2e         # Run Playwright E2E tests in installed Google Chrome
 npm run test:e2e:ui      # Playwright UI
 ```
 

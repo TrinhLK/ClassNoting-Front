@@ -2,177 +2,157 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../context/AuthContext";
-import { subscribeToActiveMeetings, updateMeetingProcess } from "../lib/db";
+import { subscribeToActiveMeetings, finishTranscriptionJob } from "../lib/db";
 import type { Meeting, Segment, Speaker } from "../lib/db";
-import type { Word } from "../lib/mockData";
-import { checkJobStatusOnce } from "../lib/api";
+import { checkJobStatusOnce, type RunPodJobStatus } from "../lib/api";
 import { parseTranscriptFile } from "../lib/parser";
 import { formatWords, formatTranscriptText } from "../lib/utils";
-import { deleteFieldValue } from "../lib/utils/firestore";
 import { MEETING_STATUS } from "../lib/constants";
+
+const POLL_INTERVAL_MS = 5_000;
+const JOB_WAIT_MS = 30 * 60 * 1_000;
+const TERMINAL_FAILURES = ["FAILED", "CANCELLED", "TIMED_OUT"];
+const SPEAKER_COLORS = [
+  "bg-indigo-50 text-indigo-700 border-indigo-200",
+  "bg-emerald-50 text-emerald-700 border-emerald-200",
+  "bg-orange-50 text-orange-700 border-orange-200",
+  "bg-pink-50 text-pink-700 border-pink-200",
+];
+
+function parseJobOutput(output: NonNullable<RunPodJobStatus["output"]>): { segments: Segment[]; speakers: Speaker[] } {
+  const source = Array.isArray(output.transcript) ? output.transcript : (output.segments ?? output);
+  const rows = Array.isArray(source) ? source : [];
+  if (rows.length === 0 && typeof output.transcript === "string") {
+    return parseTranscriptFile(formatTranscriptText(output.transcript));
+  }
+  const segments = rows.flatMap((row, index): Segment[] => {
+    if (typeof row?.text !== "string" || !row.text.trim()) return [];
+    const speakerId = String(row.speakerId ?? row.speaker ?? "SPEAKER_00");
+    return [{
+      ...row,
+      id: typeof row.id === "string" ? row.id : String(index),
+      speakerId,
+      start: typeof row.start === "number" ? row.start : 0,
+      end: typeof row.end === "number" ? row.end : 0,
+      text: formatTranscriptText(row.text),
+      words: formatWords(Array.isArray(row.words) ? row.words : []),
+    }];
+  });
+  const speakers = [...new Set(segments.map(segment => segment.speakerId))].map((id, index) => ({
+    id,
+    name: `Người nói ${index + 1}`,
+    color: SPEAKER_COLORS[index % SPEAKER_COLORS.length],
+  }));
+  return { segments, speakers };
+}
+
+function isSizeError(error: unknown) {
+  return error instanceof Error && /(?:maximum (?:allowed )?size|maximum request size|document.{0,80}(?:too large|size limit)|(?:1048576|1 MiB))/i.test(error.message);
+}
 
 export default function PollingManager({ onUpdate }: { onUpdate: () => void }) {
   const { user } = useAuth();
+  const uid = user?.uid;
   const activeJobsRef = useRef<Meeting[]>([]);
-  const [activeJobsCount, setActiveJobsCount] = useState(0);
+  const inFlight = useRef(new Set<string>());
+  const onUpdateRef = useRef(onUpdate);
+  const [hasActiveJobs, setHasActiveJobs] = useState(false);
 
+  useEffect(() => { onUpdateRef.current = onUpdate; }, [onUpdate]);
   useEffect(() => {
-    if (!user) return;
-    const unsubscribe = subscribeToActiveMeetings(user.uid, (meetings) => {
+    if (!uid) return;
+    return subscribeToActiveMeetings(uid, (meetings) => {
       activeJobsRef.current = meetings;
-      setActiveJobsCount(meetings.length);
+      setHasActiveJobs(meetings.some(meeting => meeting.jobId && !meeting.isDeleted));
     });
-    return () => unsubscribe();
-  }, [user]);
+  }, [uid]);
 
   useEffect(() => {
-    if (!user || activeJobsCount === 0) return;
+    if (!uid || !hasActiveJobs) return;
+    let stopped = false;
+    const pending = inFlight.current;
 
-    const checkRunPodStatus = async () => {
-      const currentActiveJobs = activeJobsRef.current;
-      if (currentActiveJobs.length === 0) return;
+    const poll = async (meeting: Meeting) => {
+      const { jobId } = meeting;
+      if (meeting.userId !== uid || meeting.isDeleted || !jobId || pending.has(jobId)) return;
+      pending.add(jobId);
 
-      const now = Date.now();
-      for (const meeting of currentActiveJobs) {
+      const finish = async (updates: Partial<Meeting>) => {
+        if (!stopped && await finishTranscriptionJob(meeting, jobId, updates)) onUpdateRef.current();
+      };
+      const fail = (errorMessage: string) => finish({ status: MEETING_STATUS.FAILED, errorMessage });
+      const timedOut = Date.now() - (meeting.jobStartedAt || meeting.createdAt) > JOB_WAIT_MS;
+
+      try {
+        let job: RunPodJobStatus;
         try {
-        if (!meeting.jobId) continue;
-
-        const jobStartedAt = meeting.jobStartedAt || meeting.createdAt;
-        if (now - jobStartedAt > 30 * 60 * 1000) {
-          await updateMeetingProcess(meeting.id, {
-            status: MEETING_STATUS.FAILED,
-            errorMessage: "Job vượt quá thời gian chờ (30 phút).",
-            jobId: deleteFieldValue()
-          });
-          onUpdate();
-          continue;
+          job = await checkJobStatusOnce(jobId);
+        } catch (error) {
+          if ((error as { code?: string })?.code === "ASR_RESULT_UNAVAILABLE") {
+            await fail("RunPod không còn kết quả cho tác vụ này.");
+          } else if (timedOut) {
+            await fail("Không xác minh được trạng thái phiên âm trong thời gian chờ (30 phút).");
+          }
+          // A failed status request does not indicate that RunPod stopped processing.
+          return;
         }
 
-        const jobData = await checkJobStatusOnce(meeting.jobId);
+        const status = job.status.toUpperCase();
+        const outputStatus = typeof job.output?.status === "string" ? job.output.status.toUpperCase() : "";
+        if (TERMINAL_FAILURES.includes(status) || TERMINAL_FAILURES.includes(outputStatus) || outputStatus === "ERROR") {
+          await fail("Dịch vụ RunPod báo tác vụ phiên âm không thành công.");
+          return;
+        }
+        if (status !== "COMPLETED") {
+          if (timedOut) await fail("Tác vụ phiên âm vượt quá thời gian chờ (30 phút).");
+          return;
+        }
+        if (!job.output) {
+          await fail("RunPod đã kết thúc tác vụ nhưng không còn kết quả phiên âm.");
+          return;
+        }
 
-        // --- XỬ LÝ KHI THÀNH CÔNG ---
-        if (jobData.status === 'COMPLETED') {
-          if (jobData.output) {
-            let finalSegments: Segment[] = [];
-            let finalSpeakers: Speaker[] = [];
+        const { segments, speakers } = parseJobOutput(job.output);
+        if (!segments.length) {
+          await fail("RunPod đã kết thúc tác vụ nhưng transcript rỗng.");
+          return;
+        }
 
-            // [LOGIC CŨ GIỮ NGUYÊN] Xử lý output JSON (Karaoke) hoặc Text
-            const rawOutput = jobData.output;
-            const rawSegments = Array.isArray(rawOutput.transcript)
-              ? (rawOutput.transcript as Record<string, unknown>[])
-              : rawOutput.segments;
-            const jsonSegments: Record<string, unknown>[] | null =
-              rawSegments || (Array.isArray(rawOutput) ? (rawOutput as Record<string, unknown>[]) : null);
-
-            if (jsonSegments && jsonSegments.length > 0) {
-              finalSegments = jsonSegments.map((s: Record<string, unknown>) => ({
-                ...s,
-                text: formatTranscriptText(s.text as string),
-                words: formatWords((s.words || []) as Word[])
-              })) as Segment[];
-
-              // Tạo Speaker giả lập từ ID
-              const uniqueIds = Array.from(new Set(finalSegments.map((s: Segment) => s.speakerId)));
-              const colors = [
-                "bg-indigo-50 text-indigo-700 border-indigo-200",
-                "bg-emerald-50 text-emerald-700 border-emerald-200",
-                "bg-orange-50 text-orange-700 border-orange-200",
-                "bg-pink-50 text-pink-700 border-pink-200"
-              ];
-
-              finalSpeakers = uniqueIds.map((id: string, index: number) => ({
-                id: id,
-                name: `Người nói ${index + 1}`,
-                color: colors[index % colors.length]
-              }));
-            }
-            // Fallback: Text thô
-            else if (rawOutput.transcript) {
-              const formattedText = formatTranscriptText(rawOutput.transcript);
-              const parsed = parseTranscriptFile(formattedText);
-              finalSegments = parsed.segments;
-              finalSpeakers = parsed.speakers;
-            }
-
-            // 3. Cập nhật vào Firestore (Sẽ trigger Listener ở trên -> Job biến mất khỏi list active)
-            if (finalSegments.length > 0) {
-              try {
-                await updateMeetingProcess(meeting.id, {
-                  status: MEETING_STATUS.TRANSCRIBED,
-                  segments: finalSegments,
-                  speakers: finalSpeakers,
-                  duration: finalSegments[finalSegments.length - 1]?.end || 0,
-                  jobId: deleteFieldValue()
-                });
-
-                // Gọi onUpdate để refresh list ở Dashboard (nếu cần)
-                onUpdate();
-              } catch (error) {
-                console.warn("⚠️ Firestore 1MB limit hit. Đang thử lược bỏ mảng words để giảm dung lượng...", error);
-                try {
-                  const lightSegments = finalSegments.map((s: Segment) => {
-                    const { words, ...rest } = s;
-                    return rest;
-                  });
-
-                  await updateMeetingProcess(meeting.id, {
-                    status: MEETING_STATUS.TRANSCRIBED,
-                    segments: lightSegments,
-                    speakers: finalSpeakers,
-                    duration: lightSegments[lightSegments.length - 1]?.end || 0,
-                    jobId: deleteFieldValue()
-                  });
-                  onUpdate();
-                } catch (fallbackError) {
-                  console.error("Vẫn lỗi sau khi giảm dung lượng:", fallbackError);
-                  await updateMeetingProcess(meeting.id, {
-                    status: MEETING_STATUS.FAILED,
-                    errorMessage: "Bản ghi âm quá dài, vượt quá giới hạn bộ nhớ.",
-                    jobId: deleteFieldValue()
-                  });
-                  onUpdate();
-                }
-              }
-            } else {
-              console.error("Job xong nhưng dữ liệu rỗng:", JSON.stringify(jobData, null, 2));
-
-              await updateMeetingProcess(meeting.id, {
-                status: MEETING_STATUS.FAILED,
-                errorMessage: "Job Completed but Transcript Empty",
-                jobId: deleteFieldValue()
-              });
-              onUpdate();
-            }
-          } else {
-            // Trường hợp RunPod trả về COMPLETED nhưng không có output (do quá hạn / bị xóa trên server)
-            console.error("Job COMPLETED nhưng mất output từ RunPod:", JSON.stringify(jobData, null, 2));
-            await updateMeetingProcess(meeting.id, {
-              status: MEETING_STATUS.FAILED,
-              errorMessage: "Kết quả đã hết hạn trên server RunPod (Timeout).",
-              jobId: deleteFieldValue()
-            });
-            onUpdate();
+        const completed: Partial<Meeting> = {
+          status: MEETING_STATUS.TRANSCRIBED,
+          segments,
+          speakers,
+          duration: segments.at(-1)?.end || 0,
+        };
+        try {
+          await finish(completed);
+        } catch (error) {
+          if (!isSizeError(error)) throw error;
+          try {
+            await finish({ ...completed, segments: segments.map(({ words, ...segment }) => segment) });
+          } catch (fallbackError) {
+            if (!isSizeError(fallbackError)) throw fallbackError;
+            await fail("Kết quả phiên âm vượt quá giới hạn lưu trữ của cuộc họp.");
           }
         }
-
-        // --- XỬ LÝ KHI THẤT BẠI ---
-        else if (jobData.status === 'FAILED' || jobData.status === 'failed') {
-          await updateMeetingProcess(meeting.id, {
-            status: MEETING_STATUS.FAILED,
-            errorMessage: jobData.error || "Lỗi RunPod không xác định",
-            jobId: deleteFieldValue()
-          });
-          onUpdate();
-        }
-        } catch (err) {
-          console.error(`[Polling] Error processing meeting ${meeting.id}:`, err);
-        }
+      } catch (error) {
+        console.warn("[transcription] Could not save job outcome", {
+          meetingId: meeting.id,
+          code: (error as { code?: string })?.code,
+        });
+      } finally {
+        pending.delete(jobId);
       }
     };
 
-    const intervalId = setInterval(checkRunPodStatus, 5000);
-    return () => clearInterval(intervalId);
-  }, [user, activeJobsCount, onUpdate]);
+    const timer = setInterval(() => {
+      for (const meeting of activeJobsRef.current) void poll(meeting);
+    }, POLL_INTERVAL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [uid, hasActiveJobs]);
 
   return null;
 }

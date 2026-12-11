@@ -6,12 +6,6 @@ import { driver, DriveStep } from "driver.js";
 import "driver.js/dist/driver.css";
 import TourFloatingButton from "./TourFloatingButton";
 
-const DASHBOARD_STEPS: DriveStep[] = [
-  { element: "#upload-action", popover: { title: "Tải file ghi âm", description: "Nếu bạn đã có sẵn file MP3 hoặc WAV, hãy kéo thả vào đây để AI tiến hành bóc tách văn bản và tóm tắt.", side: "bottom", align: "start" } },
-  { element: "#live-action", popover: { title: "Ghi âm trực tiếp", description: "Bạn có thể ghi âm trực tiếp cuộc họp ngay tại đây. AI sẽ hiển thị văn bản theo thời gian thực.", side: "bottom", align: "start" } },
-  { element: "#tour-list", popover: { title: "Quản lý cuộc họp", description: "Tất cả các cuộc họp của bạn (bao gồm cả bản nháp) sẽ được lưu trữ và quản lý tập trung tại đây.", side: "top", align: "start" } },
-];
-
 const MINUTES_STEPS: DriveStep[] = [
   { element: "#tour-minutes-ai-panel", popover: { title: "Trò chuyện với AI", description: "Hỏi AI về nội dung của các biên bản đã chọn.", side: "top", align: "center" } },
 ];
@@ -27,7 +21,6 @@ const TASKS_STEPS: DriveStep[] = [
 ];
 
 const TOUR_CONFIG: Record<string, { key: string; steps: DriveStep[] }> = {
-  "/":      { key: "hasSeenDashboardTour", steps: DASHBOARD_STEPS },
   "/minutes": { key: "hasSeenMinutesTour", steps: MINUTES_STEPS },
   "/edit":  { key: "hasSeenEditorTour", steps: EDITOR_STEPS },
   "/tasks": { key: "hasSeenTasksTour", steps: TASKS_STEPS },

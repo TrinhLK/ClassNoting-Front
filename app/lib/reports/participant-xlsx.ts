@@ -1,16 +1,19 @@
 import type { Meeting } from '../db';
 import { buildParticipantReport } from './participant-report';
+import { getLocalReportTimeZone } from './report-time';
 
-const stamp=(ms:number)=>new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'medium'}).format(Number.isFinite(ms) ? ms : 0);
 const clock=(sec:number)=>{const n=Math.max(0,Math.floor(sec));return `${Math.floor(n/3600)}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`;};
 const chunks=(text:string)=>Array.from({length:Math.max(1,Math.ceil(text.length/1000))},(_,i)=>text.slice(i*1000,(i+1)*1000));
 /** All user text is stored as string cells, never Excel formulas. */
 export async function participantWorkbook(meeting: Meeting) {
+  const timeZone = getLocalReportTimeZone();
+  const dateTime = new Intl.DateTimeFormat('vi-VN', { timeZone, dateStyle: 'short', timeStyle: 'medium' });
+  const stamp = (ms: number) => dateTime.format(Number.isFinite(ms) ? ms : 0);
   const ExcelJS=await import('exceljs');
   const workbook=new ExcelJS.Workbook();workbook.creator='EzNoting';workbook.created=new Date();
   const summary=workbook.addWorksheet('Tổng hợp');
   summary.addRow([meeting.title]);summary.addRow(['Ngày bắt đầu',stamp(meeting.createdAt)]);
-  summary.addRow(['Phạm vi','Chỉ các tài khoản và nội dung extension quan sát được trong phiên ghi. Giờ Việt Nam (UTC+7).']);
+  summary.addRow(['Phạm vi',`Chỉ các tài khoản và nội dung extension quan sát được trong phiên ghi. Múi giờ: ${timeZone}.`]);
   summary.addRow(['Thời gian có mặt','Tổng khoảng quan sát liên tục; lấy mẫu 5 giây, không cộng khoảng mất quan sát >10 giây. Không tính trước khi bắt đầu ghi.']);
   summary.addRow(['Lưu ý','ID Meet có thể đổi khi vào lại. Không tự gộp người trùng tên/khác ID. Biên bản cũ thiếu mốc thời gian ghi Không có dữ liệu.']);
   summary.addRow(['Nội dung','Tin nhắn chỉ gồm dữ liệu đã thu; phát biểu có thể chưa xác minh người nói. Thời gian nói không phải thời gian có mặt.']);

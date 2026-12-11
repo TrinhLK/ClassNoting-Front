@@ -7,6 +7,9 @@ import { uploadAudioToFirebase, requestSummary } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { useGlobalUI } from "../context/GlobalUIProvider";
 import { meetingAiSessionId } from "../lib/ai-session";
+import type { MinuteBalance } from "../lib/minute-plan";
+import { PREMIUM_REQUIRED } from "../lib/minute-plan";
+import { minuteRequest } from "../lib/minute-client";
 import { deleteFieldValue } from "../lib/utils/firestore";
 
 // Shared across hook instances/remounts in this tab while a report is in flight.
@@ -29,6 +32,16 @@ export function useSummarize(onRefresh?: () => void) {
     }
     activeSummaries.add(operationKey);
     try {
+    try {
+      const { balance } = await minuteRequest<{ balance: MinuteBalance }>("/api/minutes");
+      if (!balance.canUsePremium) {
+        toast.error(PREMIUM_REQUIRED);
+        return;
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Không kiểm tra được số dư phút.");
+      return;
+    }
     const isDraft = meeting.status === MEETING_STATUS.DRAFT;
     const meetingId = meeting.id;
     const operationId = crypto.randomUUID();
@@ -81,7 +94,6 @@ export function useSummarize(onRefresh?: () => void) {
         operationId
       );
 
-      await updateMeetingProcess(meetingId, { summaryProgress: progress('saving') });
       await updateMeetingProcess(meetingId, {
         status: MEETING_STATUS.COMPLETED,
         summaryProgress: progress('completed'),

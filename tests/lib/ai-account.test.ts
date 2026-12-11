@@ -23,9 +23,10 @@ describe("personal Gemini keys", () => {
   it("selects only the caller's key, does not debit free quota, does not fall back", async () => {
     await saveGeminiKey("alice", "alice-secret-1234");
     await saveGeminiKey("bob", "bob-secret-5678");
-    const access = await authorizeAiUsage("alice", undefined, "r1");
+    state.store.set("server_minute_accounts/alice", { paidMs: 600_001 });
+    state.store.set("meetings/m1", { userId: "alice" });
+    const access = await authorizeAiUsage("alice", { kind: "meeting", id: "m1" });
     expect(access.apiKey).toBe("alice-secret-1234");
-    await access.finish(false);
     expect(await getGeminiKey("alice")).toBe("alice-secret-1234");
     expect(await getAiAccountStatus("alice")).toMatchObject({ hasKey: true, keySuffix: "1234", freeUsed: 0 });
     expect(JSON.stringify(await getAiAccountStatus("alice"))).not.toContain("alice-secret");
@@ -98,10 +99,13 @@ describe("ten distinct free meetings", () => {
     await expect(canonicalAiMeeting("alice", { kind: "meeting", id: "../bad" })).rejects.toMatchObject({ status: 400 });
     await expect(canonicalAiMeeting("alice", undefined)).rejects.toMatchObject({ code: "AI_MEETING_REQUIRED" });
   });
-  it("refunds a multi-meeting request when any reservation cannot fit", async () => {
-    for (let i = 0; i < 9; i++) { await reserveFreeMeeting("alice", `m${i}`, `r${i}`); await finishFreeMeeting("alice", `m${i}`, `r${i}`, true); }
-    state.store.set("meetings/a", { userId: "alice" }); state.store.set("meetings/b", { userId: "alice" });
-    await expect(authorizeAiUsage("alice", [{ kind: "meeting", id: "a" }, { kind: "meeting", id: "b" }], "multi")).rejects.toMatchObject({ code: "AI_KEY_REQUIRED" });
-    expect(await getAiAccountStatus("alice")).toMatchObject({ freeUsed: 9, freePending: 0, freeRemaining: 1 });
+  it("allows an old recording when the owner reaches the total balance threshold, including with a personal key", async () => {
+    state.store.set("meetings/old", { userId: "alice", createdAt: 1 });
+    await saveGeminiKey("alice", "some-secret-1234");
+    const scope = { kind: "meeting", id: "old" };
+    state.store.set("server_minute_accounts/alice", { freeMs: 200_000, paidMs: 399_999 });
+    await expect(authorizeAiUsage("alice", scope)).rejects.toMatchObject({ code: "PREMIUM_MINUTES_REQUIRED" });
+    state.store.set("server_minute_accounts/alice", { freeMs: 200_000, paidMs: 400_000 });
+    await expect(authorizeAiUsage("alice", scope)).resolves.toMatchObject({ personal: true });
   });
 });

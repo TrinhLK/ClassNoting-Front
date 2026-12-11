@@ -1,6 +1,6 @@
 # Chính sách quyền riêng tư — EzNoting
 
-Cập nhật: 21/10/2026. Chính sách áp dụng cho extension EzNoting kết nối Google Meet với EzNoting.
+Cập nhật: 10/12/2026. Chính sách áp dụng cho extension EzNoting kết nối Google Meet với EzNoting.
 
 ## Dữ liệu được xử lý
 
@@ -10,7 +10,7 @@ Khi bạn bắt đầu ghi thủ công hoặc chủ động bật tự động g
 
 ## Mục đích và nơi xử lý
 
-Âm thanh được truyền qua TLS/WebSocket tới asr-live.noting.io.vn, dịch vụ nhận dạng giọng nói trên Zeabur, để tạo transcript. Dữ liệu phiên được gửi đến API EzNoting trên Vercel. Âm thanh các đoạn ghi được lưu trong Firebase Storage; transcript, chat, người tham gia và biên bản được lưu trong Firestore. Firebase Authentication được dùng để đăng nhập.
+Trang ghi âm EzNoting truyền âm thanh qua kết nối WebSocket bảo mật đến asr-live.noting.io.vn để nhận dạng lời nói. Dữ liệu phiên được gửi qua HTTPS đến API tại noting.io.vn, chạy trên Cloudflare Workers. Âm thanh các đoạn ghi được lưu trong Firebase Storage; transcript, chat, người tham gia và biên bản được lưu trong Firestore. Firebase Authentication được dùng để đăng nhập.
 
 Khi chủ phiên mở trang live có Live insight hoặc dùng tính năng AI trên web, nội dung văn bản liên quan được gửi qua API của EzNoting tới Google Gemini để tóm tắt hoặc xử lý theo tính năng. Việc xử lý của từng nhà cung cấp còn chịu chính sách và cấu hình tài khoản dịch vụ của họ.
 
@@ -18,7 +18,7 @@ Bạn có thể thêm Gemini API key riêng trong Thiết lập tài khoản. Ke
 
 Các tính năng AI ưu tiên key riêng nếu được cấu hình; chi phí/hạn mức thuộc project cấp key. Khi key riêng lỗi, hệ thống báo lỗi và không tự dùng key hệ thống. Người dùng phải xác nhận project cấp key có Cloud Billing đang hoạt động (Gemini Paid Services) trước khi lưu để xử lý nội dung cuộc họp. Google không dùng prompt/phản hồi Paid Services để cải thiện sản phẩm; vẫn có thể lưu giới hạn phục vụ phát hiện lạm dụng theo điều khoản Google. Thông tin billing do chủ key xác nhận, không được suy ra chỉ từ việc gọi API thành công.
 
-Nếu không có key riêng, mỗi tài khoản được AI xử lý miễn phí tối đa 10 cuộc họp khác nhau, bao gồm Live insight và các thao tác AI theo cuộc họp. Hệ thống lưu định danh cuộc họp đã dùng lượt và bộ đếm gắn với UID để thực thi hạn mức; chỉ tính khi xử lý thành công lần đầu, xử lý lại cùng cuộc họp không tính thêm. Hạn mức không đặt lại theo tháng và không được xóa khi thay/xóa key hay xóa biên bản. Quản trị viên hệ thống có thể cấp thêm hoặc đặt không giới hạn hạn mức AI của tài khoản; việc cấp hạn mức không xóa lịch sử sử dụng. Hết hạn mức chỉ ngừng AI cho cuộc họp mới; ghi âm, transcript và chat vẫn hoạt động. Yêu cầu đang xử lý có thể tạm giữ lượt và sẽ hoàn lại nếu thất bại.
+EzNoting lưu số phút ghi âm đã dùng, số dư phút tặng và phút mua, cùng thông tin phiên cần thiết để tính hạn mức. Số phút tặng dùng để ghi âm và nhận dạng lời nói trực tiếp. Live Insight, tóm tắt lại, chia sẻ và tải xuống yêu cầu tổng số dư ít nhất 10 phút, tính cả phút tặng và phút mua, hoặc quyền không giới hạn. Nếu bạn mua gói qua MoMo, EzNoting lưu mã yêu cầu chuyển tiền, mã giao dịch đối soát và mốc xác nhận để cộng phút và tránh cộng trùng. Người dùng chuyển tiền trong ứng dụng MoMo; EzNoting không yêu cầu mật khẩu hoặc mã OTP của MoMo.
 
 Các đơn vị cung cấp hạ tầng xử lý dữ liệu để vận hành tính năng. Dữ liệu có thể được xử lý ở ngoài Việt Nam tùy vị trí hạ tầng. EzNoting không bán dữ liệu cuộc họp, không dùng cho quảng cáo cá nhân hóa, đánh giá tín dụng hoặc cho vay. Việc sử dụng và chuyển dữ liệu người dùng tuân thủ Chrome Web Store User Data Policy, bao gồm các yêu cầu Limited Use.
 
@@ -44,4 +44,4 @@ Hãy thông báo và có sự đồng ý phù hợp của người tham gia trư
 
 ## Liên hệ và thay đổi
 
-EzNoting: trinhlk.vnu@gmail.com. Hướng dẫn: https://smart-noting.vercel.app/extension. Phiên bản chính sách mới sẽ ghi ngày cập nhật trên trang này.
+EzNoting: trinhlk.vnu@gmail.com. Hướng dẫn: https://noting.io.vn/extension. Phiên bản chính sách mới sẽ ghi ngày cập nhật trên trang này.

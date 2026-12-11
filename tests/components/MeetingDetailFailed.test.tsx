@@ -17,6 +17,7 @@ vi.mock("@/app/context/GlobalUIProvider", () => ({
   }),
 }));
 
+vi.mock("@/app/hooks/useMinuteBalance", () => ({ useMinuteBalance: () => null }));
 vi.mock("@/app/hooks/useMeetingDetail", () => ({
   useMeetingDetail: (initialMeeting: { id: string }) => ({
     meeting: initialMeeting,

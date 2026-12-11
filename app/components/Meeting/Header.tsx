@@ -9,6 +9,7 @@ interface MeetingHeaderProps {
   meeting: Meeting;
   isReadOnly: boolean;
   showTemplateBtn: boolean;
+  canUsePremium?: boolean;
   onBack: () => void;
   onEdit: () => void;
   onOpenTemplateModal: () => void;
@@ -24,7 +25,7 @@ interface MeetingHeaderProps {
 }
 
 export default function MeetingHeader({
-  meeting, isReadOnly, showTemplateBtn,
+  meeting, isReadOnly, showTemplateBtn, canUsePremium = false,
   onBack, onEdit, onOpenTemplateModal, onOpenDocsFill,
   onShare, onDownloadAudio, onExportParticipants, onExportTxt, onExportDocx, onExportPdf,
   formatDate, formatDuration
@@ -51,14 +52,14 @@ export default function MeetingHeader({
       subtitle={`${formatDate(meeting.createdAt)} · ${formatDuration(meeting.duration)}`}
       actions={
         <>
-          {!isReadOnly && (
+          {!isReadOnly && canUsePremium && (
             <Button variant="outline" size="sm" onClick={onShare} leftIcon={<Share2 className="w-4 h-4" />}
               className="hidden sm:flex text-emerald-700 border-emerald-200 bg-emerald-50 hover:bg-emerald-100">
               Chia sẻ
             </Button>
           )}
 
-          <div ref={menuRef} className="relative">
+          {!isReadOnly && canUsePremium && <div ref={menuRef} className="relative">
             <Button variant="outline" size="sm" onClick={() => setShowExportMenu(!showExportMenu)} leftIcon={<Download className="w-4 h-4" />}>
               <span className="hidden md:inline">Tải xuống</span>
             </Button>
@@ -81,9 +82,9 @@ export default function MeetingHeader({
                 </button>
               </div>
             )}
-          </div>
+          </div>}
 
-          {!isReadOnly && showTemplateBtn && (
+          {!isReadOnly && canUsePremium && showTemplateBtn && (
             <Button variant="outline" size="sm" onClick={onOpenTemplateModal} leftIcon={<Sparkles className="w-4 h-4" />}
               title="Tóm tắt lại"
               aria-label="Tóm tắt lại"
@@ -92,7 +93,7 @@ export default function MeetingHeader({
             </Button>
           )}
 
-          {!isReadOnly && (
+          {!isReadOnly && canUsePremium && (
             <Button variant="outline" size="sm" onClick={onOpenDocsFill} leftIcon={<FileIcon className="w-4 h-4" />}
               title="Tạo từ template"
               aria-label="Tạo từ template"

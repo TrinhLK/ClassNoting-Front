@@ -104,7 +104,7 @@ Selenium bị loại vì: tốc độ chậm (WebDriver protocol), setup phức 
 | `tests/e2e/api-health.spec.ts` | 12 | API health check — proxy-file SSRF, email auth, webhook signature, rate limit |
 | **Tổng** | **32** | 30 pass, 2 skip (cần env `MEETINGBAAS_WEBHOOK_SECRET` để test webhook) |
 
-**Lưu ý:** Playwright khởi động `npm run dev` tự động qua `webServer` config trong `playwright.config.ts`. Cần Firebase Emulator / Firestore thật cho test đầy đủ auth flow (hiện chỉ test "không crash").
+**Lưu ý:** Playwright tự khởi động `npm run dev:server` và chạy E2E trên Google Chrome. Cần Firebase Emulator / Firestore thật để kiểm thử đầy đủ luồng đăng nhập.
 
 ---
 
@@ -224,7 +224,7 @@ Có 2 jobs chạy song song:
 
 2. **e2e-tests** (Playwright) — sau khi unit pass:
    ```yaml
-   - npx playwright install --with-deps chromium
+   - npx playwright install --with-deps chrome
    - npm run test:e2e
    - upload playwright-report (giữ 7 ngày nếu fail)
    ```

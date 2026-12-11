@@ -8,11 +8,12 @@ import { SYSTEM_ADMIN_EMAIL, SYSTEM_ADMIN_UID } from "@/app/lib/admin-identity";
 const state = vi.hoisted(() => ({ user: null as any }));
 vi.mock("@/app/context/AuthContext", () => ({ useAuth: () => ({ user: state.user }) }));
 const fetchMock = vi.fn();
+const minutes = { usedMs: 180_000, freeMs: 35_820_000, paidMs: 0, canUsePremium: false, unlimited: false };
 const normal = { uid: "normal", email: "normal@example.com", displayName: "Người Dùng", disabled: false,
   emailVerified: true, isAdmin: false, createdAt: Date.now(), lastSignInAt: Date.now(), lastSeenAt: Date.now(),
-  hasPersonalKey: false, freeUsed: 3, freePending: 0, freeLimit: 10, freeRemaining: 7, unlimited: false, finiteLimit: 10 };
+  hasPersonalKey: false, minutes, pendingReference: null };
 const root = { ...normal, uid: SYSTEM_ADMIN_UID, email: SYSTEM_ADMIN_EMAIL, displayName: "Quản trị", isAdmin: true,
-  freeLimit: null, freeRemaining: null, unlimited: true };
+  minutes: { ...minutes, unlimited: true, canUsePremium: true } };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 beforeEach(() => {
   state.user = { uid: SYSTEM_ADMIN_UID, email: SYSTEM_ADMIN_EMAIL, emailVerified: true, getIdToken: async () => "root-id-token" };
@@ -24,6 +25,24 @@ const selectNormal = async () => {
   await screen.findByText("Người Dùng");
   await userEvent.click(within(screen.getByRole("row", { name: /Người Dùng/ })).getByRole("button", { name: "Điều chỉnh" }));
 };
+it("shows used and remaining time in the list and the account details", async () => {
+  fetchMock.mockResolvedValueOnce(json({
+    accounts: [root, { ...normal, historicalRecordingMs: 120_000, minutes: { ...minutes, usedMs: 45_000, freeMs: 35_955_000, paidMs: 1_000 } }],
+    nextCursor: null,
+  }));
+  render(<AdminAccountsPage />);
+  await selectNormal();
+  expect(screen.getByRole("columnheader", { name: "Số phút đã sử dụng" })).toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: "Số phút còn lại" })).toBeInTheDocument();
+  const row = within(screen.getByRole("row", { name: /Người Dùng/ }));
+  expect(row.getByText("2 phút 45 giây")).toBeInTheDocument();
+  expect(row.getByText("599 phút 16 giây")).toBeInTheDocument();
+  expect(screen.getByText("Phút mua còn lại").nextElementSibling).toHaveTextContent("0 phút 1 giây");
+  expect(screen.getByText("Ghi âm trước hạn mức").nextElementSibling).toHaveTextContent("2 phút");
+  expect(screen.getByText("Ghi nhận theo hạn mức").nextElementSibling).toHaveTextContent("0 phút 45 giây");
+  expect(screen.getAllByText("599 phút 16 giây")).toHaveLength(2);
+  expect(within(screen.getByRole("row", { name: /Quản trị hệ thống/ })).getByText("Không giới hạn")).toBeInTheDocument();
+});
 it("does not fetch admin data for an ordinary account, even with the root email", async () => {
   state.user = { ...state.user, uid: "normal" };
   render(<AdminAccountsPage />); await act(async () => {});
@@ -31,22 +50,23 @@ it("does not fetch admin data for an ordinary account, even with the root email"
 });
 it("sends authenticated grants and keeps existing usage visible", async () => {
   render(<AdminAccountsPage />); await selectNormal();
-  fetchMock.mockResolvedValueOnce(json({ uid: "normal", limit: 15, unlimited: false }));
-  fireEvent.change(screen.getByLabelText("Tăng thêm số lượt"), { target: { value: "5" } });
-  await userEvent.click(screen.getByRole("button", { name: "Cộng lượt" }));
-  expect(await screen.findByRole("status")).toHaveTextContent("Đã cộng 5 lượt");
+  fetchMock.mockResolvedValueOnce(json({ uid: "normal", minutes: {...minutes, paidMs: 180_000_000} }));
+  fireEvent.change(screen.getByLabelText("Cấp thủ công gói 600 phút"), { target: { value: "5" } });
+  await userEvent.click(screen.getByRole("button", { name: "Cộng gói" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Đã cộng 3.000 phút");
   const [, options] = fetchMock.mock.calls.at(-1)!;
   expect(options.headers.Authorization).toBe("Bearer root-id-token");
-  expect(JSON.parse(options.body)).toEqual({ action: "add", amount: 5 });
+  expect(JSON.parse(options.body)).toEqual({ action: "grant", packs: 5, operationId: expect.any(String) });
   const row = screen.getByRole("row", { name: /Người Dùng/ });
-  expect(within(row).getByText("15 cuộc họp")).toBeTruthy(); expect(within(row).getByText("3")).toBeTruthy();
+  expect(within(row).getByText("3.597 phút")).toBeTruthy(); expect(within(row).getByText("3 phút")).toBeTruthy();
+  expect(screen.getByText("Số phút còn lại", { selector: "dt" }).nextElementSibling).toHaveTextContent("3.597 phút");
 });
 it("requires an explicit save for unlimited mode", async () => {
   render(<AdminAccountsPage />); await selectNormal();
   expect(screen.getByRole("button", { name: "Lưu chế độ" })).toBeDisabled();
-  await userEvent.click(screen.getByRole("switch", { name: "Không giới hạn AI" }));
+  await userEvent.click(screen.getByRole("switch", { name: "Không giới hạn phút" }));
   expect(fetchMock).toHaveBeenCalledTimes(1);
-  fetchMock.mockResolvedValueOnce(json({ uid: "normal", limit: 10, unlimited: true }));
+  fetchMock.mockResolvedValueOnce(json({ uid: "normal", minutes: {...minutes, unlimited: true, canUsePremium: true} }));
   await userEvent.click(screen.getByRole("button", { name: "Lưu chế độ" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Đã bật không giới hạn");
   expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual({ action: "unlimited", unlimited: true });
@@ -55,11 +75,11 @@ it("prevents duplicate grants while a request is pending", async () => {
   render(<AdminAccountsPage />); await selectNormal();
   let resolve!: (value: Response) => void;
   fetchMock.mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
-  const button = screen.getByRole("button", { name: "Cộng lượt" });
+  const button = screen.getByRole("button", { name: "Cộng gói" });
   await act(async () => { fireEvent.click(button); fireEvent.click(button); });
   expect(fetchMock).toHaveBeenCalledTimes(2);
-  await act(async () => resolve(json({ uid: "normal", limit: 20, unlimited: false })));
-  expect(await screen.findByRole("status")).toHaveTextContent("Đã cộng 10 lượt");
+  await act(async () => resolve(json({ uid: "normal", minutes: {...minutes, paidMs: 36_000_000} })));
+  expect(await screen.findByRole("status")).toHaveTextContent("Đã cộng 600 phút");
 });
 it("surfaces server denial without displaying account rows", async () => {
   fetchMock.mockResolvedValueOnce(json({ error: "Không có quyền quản trị." }, 403));

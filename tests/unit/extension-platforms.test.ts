@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 describe("extension — version đồng bộ manifest/background/content", () => {
-  it("CODE_VERSION 3 nơi trùng nhau (hết cảnh không biết đang chạy bản nào)", () => {
+  it("background đọc version từ manifest và content dùng cùng version", () => {
     const manifest = JSON.parse(readFileSync(path.join(EXT, "../manifest.json"), "utf-8")) as {
       version: string;
       permissions: string[];
@@ -12,7 +12,7 @@ describe("extension — version đồng bộ manifest/background/content", () =>
     const bg = readFileSync(path.join(EXT, "background.js"), "utf-8");
     const content = readFileSync(path.join(EXT, "content.js"), "utf-8");
     expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
-    expect(bg).toContain(`const CODE_VERSION = "${manifest.version}"`);
+    expect(bg).toContain("const CODE_VERSION = chrome.runtime.getManifest().version");
     expect(content).toContain(`const CODE_VERSION = "${manifest.version}"`);
     expect(manifest.permissions).toContain("scripting");
   });

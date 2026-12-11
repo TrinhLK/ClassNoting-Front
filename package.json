@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/dev-chrome.mjs",
+    "dev:server": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -13,7 +14,7 @@
     "test:ui": "vitest --ui",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "dev:local": "NEXT_PUBLIC_APP_URL=http://localhost:6789 next dev --hostname 127.0.0.1 --port 6789",
+    "dev:local": "NEXT_PUBLIC_APP_URL=http://localhost:6789 node scripts/dev-chrome.mjs --hostname 127.0.0.1 --port 6789",
     "dev:vinext": "vite dev --port 3001",
     "build:vinext": "vite build",
     "start:vinext": "wrangler dev --config dist/server/wrangler.json",

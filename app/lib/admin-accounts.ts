@@ -2,6 +2,7 @@ import { getAdminAuth, getAdminDb } from "./firebase-admin";
 import { aiQuotaStatus, effectiveAiQuota, FREE_MEETING_LIMIT, MAX_GRANTED_MEETINGS } from "./ai-quota";
 import { SYSTEM_ADMIN_UID } from "./admin-identity";
 import { AiAccountError } from "./ai-account";
+import { accountMinuteBalance } from "./minute-account";
 
 export async function listAdminAccounts(cursor?: string, email?: string) {
   const auth = getAdminAuth();
@@ -11,27 +12,38 @@ export async function listAdminAccounts(cursor?: string, email?: string) {
   const db = getAdminDb();
   const refs = result.users.map(user => ({
     usage: db.collection("server_ai_usage").doc(user.uid), policy: db.collection("server_ai_policies").doc(user.uid),
+    minutes: db.collection("server_minute_accounts").doc(user.uid), order: db.collection("server_minute_orders").doc(user.uid),
+    recordingHistory: db.collection("server_recording_history").doc(user.uid),
     activity: db.collection("server_account_activity").doc(user.uid), key: db.collection("server_ai_keys").doc(user.uid),
   }));
-  const [usages, policies, activities, keys] = refs.length ? await Promise.all([
+  const [usages, policies, activities, minutes, orders, recordingHistory, keys] = refs.length ? await Promise.all([
     db.getAll(...refs.map(ref => ref.usage)), db.getAll(...refs.map(ref => ref.policy)),
     db.getAll(...refs.map(ref => ref.activity)),
+    db.getAll(...refs.map(ref => ref.minutes)),
+    db.getAll(...refs.map(ref => ref.order)),
+    db.getAll(...refs.map(ref => ref.recordingHistory)),
     // Credential bytes never enter this listing path, even on the server.
     Promise.all(refs.map(async ref => {
       const snapshot = await ref.key.parent.where("__name__", "==", ref.key).select("removed").limit(1).get();
       return { exists: !snapshot.empty, data: () => snapshot.docs[0]?.data() };
     })),
-  ]) : [[], [], [], []];
+  ]) : [[], [], [], [], [], [], []];
   return {
     accounts: result.users.map((user, i) => {
       const usage = usages[i].data();
       const lastSignInAt = Date.parse(user.metadata.lastSignInTime || "") || null;
       const lastSeenAt = Math.max(activities[i].data()?.lastSeenAt || 0, usage?.updatedAt || 0, lastSignInAt || 0) || null;
-      const quota = aiQuotaStatus(user.uid, usage, policies[i].data());
+      const policy = policies[i].data();
+      const quota = aiQuotaStatus(user.uid, usage, policy);
+      const order = orders[i].data();
+      const historicalMs = recordingHistory[i].data()?.recordedMs;
       return { uid: user.uid, email: user.email || "", displayName: user.displayName || "", disabled: user.disabled,
         emailVerified: user.emailVerified, isAdmin: user.uid === SYSTEM_ADMIN_UID,
         createdAt: Date.parse(user.metadata.creationTime || "") || null, lastSignInAt, lastSeenAt,
         hasPersonalKey: keys[i].exists && keys[i].data()?.removed !== true,
+        minutes: accountMinuteBalance(user.uid, minutes[i].data(), policy?.unlimited === true),
+        historicalRecordingMs: Number.isSafeInteger(historicalMs) && historicalMs >= 0 ? historicalMs : 0,
+        pendingReference: order?.paidAt ? null : order?.reference ?? null,
         ...quota, finiteLimit: effectiveAiQuota(user.uid, policies[i].data()).limit };
     }),
     nextCursor: result.pageToken || null,

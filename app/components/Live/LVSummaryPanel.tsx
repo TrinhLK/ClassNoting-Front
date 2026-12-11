@@ -11,12 +11,11 @@ interface SummaryItem {
 
 interface LVSummaryPanelProps {
   summaries: SummaryItem[];
-  mobileTab: "transcript" | "summary";
   onScrollToSegment: (time: number) => void;
   formatTime: (s: number) => string;
 }
 
-export default function LVSummaryPanel({ summaries, mobileTab, onScrollToSegment, formatTime }: LVSummaryPanelProps) {
+export default function LVSummaryPanel({ summaries, onScrollToSegment, formatTime }: LVSummaryPanelProps) {
   const summariesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -24,7 +23,7 @@ export default function LVSummaryPanel({ summaries, mobileTab, onScrollToSegment
   }, [summaries]);
 
   return (
-    <div className={`md:w-1/3 bg-white rounded-2xl border shadow-sm flex flex-col min-h-0 overflow-hidden transition-all ${mobileTab === 'summary' ? 'flex flex-1' : 'hidden md:flex'}`}>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border bg-white shadow-sm">
       <div className="p-3 border-b bg-indigo-50 flex items-center gap-2 shrink-0">
         <Sparkles className="w-4 h-4 text-indigo-600" />
         <span className="text-xs font-bold text-indigo-800 uppercase">Live Insights (Tóm tắt)</span>

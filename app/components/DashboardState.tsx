@@ -18,6 +18,7 @@ import LiveSessionManager from "./Dashboard/LiveSessionManager";
 import ExtLiveBanner from "./Dashboard/ExtLiveBanner";
 import ExtensionSetupCard from "./ExtensionSetupCard";
 import StatsCards from "./Dashboard/StatsCards";
+import QuickStartGuide from "./Dashboard/QuickStartGuide";
 import MeetingListView from "./Dashboard/MeetingListView";
 import { MEETING_STATUS } from "../lib/constants";
 type DashboardTab = "all" | "trash";
@@ -73,6 +74,7 @@ export default function DashboardState({
   const [isFinalizing, setIsFinalizing] = useState<string | null>(null);
   const currentTab = (searchParams.get("tab") === "trash" ? "trash" : "all") as DashboardTab;
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const meetingListRef = useRef<HTMLElement>(null);
   const hasShownDraftWarning = useRef(false);
   const [uploadLanguage, setUploadLanguage] = useState<"vi" | "en">("vi");
   const [liveLanguage, setLiveLanguage] = useState<"vi" | "en">("vi");
@@ -298,6 +300,13 @@ export default function DashboardState({
     setSelectedIds([]);
   }, []);
 
+  const openLiveSetup = () => {
+    setLiveTitle(generateUniqueLiveTitle(meetings));
+    setLiveObjectives("");
+    setLiveLanguageState(liveLanguage);
+    setShowLiveSetupModal(true);
+  };
+
   return (
     <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
       <Header
@@ -311,8 +320,22 @@ export default function DashboardState({
 
       {/* SCROLLABLE AREA */}
       <div className="flex-1 overflow-y-auto p-4 md:p-8 pb-24 md:pb-8">
-        {currentTab === "all" && <ExtensionSetupCard />}
         {currentTab === "all" && <ExtLiveBanner />}
+        {currentTab === "all" && user && (
+          <QuickStartGuide
+            key={user.uid}
+            userId={user.uid}
+            forceOpen={searchParams.get("forceTour")?.toLowerCase() === "true"}
+            onRecord={openLiveSetup}
+            onViewMeetings={() => {
+              requestAnimationFrame(() => {
+                meetingListRef.current?.focus({ preventScroll: true });
+                meetingListRef.current?.scrollIntoView({ block: "start" });
+              });
+            }}
+          />
+        )}
+        {currentTab === "all" && <ExtensionSetupCard />}
         {currentTab === "all" && meetings.some(m => !m.isDeleted && m.status === MEETING_STATUS.SUMMARIZING) && (
           <section aria-label="Các cuộc họp đang tóm tắt" className="mb-6 rounded-2xl border border-indigo-200 bg-white p-4">
             <h2 className="font-bold text-indigo-900">Đang tóm tắt ({meetings.filter(m => !m.isDeleted && m.status === MEETING_STATUS.SUMMARIZING).length})</h2>
@@ -332,18 +355,13 @@ export default function DashboardState({
                 setUploadObjectives("");
                 setUploadLanguageState(uploadLanguage);
               }}
-              onLiveClick={() => {
-                setLiveTitle(generateUniqueLiveTitle(meetings));
-                setLiveObjectives("");
-                setLiveLanguageState(liveLanguage);
-                setShowLiveSetupModal(true);
-              }}
+              onLiveClick={openLiveSetup}
               onMeetingNotesClick={onOpenBot}
             />
           )}
 
           <div className={currentTab === "all" ? "grid grid-cols-1 lg:grid-cols-2 gap-5 items-start" : ""}>
-          <section aria-label="Cuộc họp của tôi" className="min-w-0">
+          <section ref={meetingListRef} tabIndex={-1} aria-label="Cuộc họp của tôi" className="min-w-0">
           <h2 className="font-bold text-slate-800 mb-4">{currentTab === "all" ? "Cuộc họp của tôi" : "Thùng rác"}</h2>
           {loadError && <p role="alert" className="mb-4 text-red-600">{loadError}</p>}
           <fieldset disabled={bulkDeleting} className="min-w-0" aria-busy={bulkDeleting}>
@@ -385,12 +403,7 @@ export default function DashboardState({
               };
               fileInput.click();
             }}
-            onNavigateToLive={() => {
-              setLiveTitle(generateUniqueLiveTitle(meetings));
-              setLiveObjectives("");
-              setLiveLanguageState(liveLanguage);
-              setShowLiveSetupModal(true);
-            }}
+            onNavigateToLive={openLiveSetup}
           />
           </fieldset>
           </section>

@@ -20,6 +20,8 @@ export const REALTIME_SAMPLE_RATE = 16000;
 
 /** Kích thước chunk ScriptProcessor. */
 export const REALTIME_BUFFER_SIZE = 8192;
+export const MEET_REALTIME_BUFFER_SIZE = 4096;
+export const MEET_REALTIME_PAUSE_SECONDS = 0.5;
 
 /** Silence buffer 1 giây @16kHz — heartbeat giữ WS sống trước Cloudflare idle-timeout. */
 export const SILENCE_BUFFER = new Int16Array(16000);
@@ -81,11 +83,12 @@ export const convertFloat32ToInt16 = (buffer: Float32Array): Int16Array => {
 export function buildRealtimeUrl(
   baseUrl: string,
   language: string,
-  extra?: { client?: string; session?: string }
+  extra?: { client?: string; session?: string; pauseSeconds?: number }
 ): string {
   const params = new URLSearchParams({ language });
   if (extra?.client) params.set("client", extra.client);
   if (extra?.session) params.set("session", extra.session);
+  if (extra?.pauseSeconds !== undefined) params.set("pause_seconds", String(extra.pauseSeconds));
   // baseUrl dạng "wss://host" (không query) — chuẩn hiện tại của app.
   // Server cũ bỏ qua param lạ → tương thích ngược.
   return `${baseUrl}/?${params.toString()}`;

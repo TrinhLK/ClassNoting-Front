@@ -22,6 +22,8 @@ const success = () => new Response(JSON.stringify({ choices: [{ message: { conte
 beforeEach(() => {
   state.store.clear(); state.db = memoryFirestore(state.store);
   state.store.set("meetings/m1", { userId: "alice" });
+  state.store.set("server_minute_accounts/alice", { paidMs: 36_000_000 });
+  state.store.set("server_minute_accounts/bob", { paidMs: 36_000_000 });
   process.env.GEMINI_KEY_ENCRYPTION_SECRET = "unit-test-encryption-secret-over-32-characters";
   process.env.GOOGLE_AI_API_KEY = "system-test-key";
   fetchMock.mockReset().mockImplementation(success); vi.stubGlobal("fetch", fetchMock);
@@ -31,21 +33,21 @@ describe("authenticated AI dispatch and quota", () => {
     expect((await POST(req(summaryBody(), ""))).status).toBe(401);
     expect(fetchMock).not.toHaveBeenCalled();
   });
-  it("counts success once, reuses same meeting on retries, isolates ownership", async () => {
+  it("summarizes again without debiting recording minutes and isolates ownership", async () => {
+    state.store.delete("server_minute_accounts/alice");
     expect((await POST(req(summaryBody()))).status).toBe(200);
     expect((await POST(req(summaryBody()))).status).toBe(200);
-    expect(await getAiAccountStatus("alice")).toMatchObject({ freeUsed: 1 });
+    expect(state.store.has("server_minute_accounts/alice")).toBe(false);
     expect((await POST(req(summaryBody(), "bob"))).status).toBe(403);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
-  it("returns setup action on the eleventh meeting without sending its text to Google", async () => {
-    for (let i = 0; i < 10; i++) { state.store.set(`meetings/m${i}`, { userId: "alice" }); expect((await POST(req(summaryBody(`m${i}`)))).status).toBe(200); }
-    state.store.set("meetings/m10", { userId: "alice" });
-    const response = await POST(req(summaryBody("m10")));
+  it("returns the minute purchase action below ten total minutes even with a personal key", async () => {
+    state.store.set("server_minute_accounts/alice", { freeMs: 200_000, paidMs: 399_999 });
+    await saveGeminiKey("alice", key);
+    const response = await POST(req(summaryBody()));
     expect(response.status).toBe(402);
-    expect(await response.json()).toMatchObject({ code: "AI_KEY_REQUIRED", settingsUrl: "/settings#gemini" });
-    expect(fetchMock).toHaveBeenCalledTimes(10);
-    expect((await POST(req(summaryBody("m0")))).status).toBe(200);
+    expect(await response.json()).toMatchObject({ code: "PREMIUM_MINUTES_REQUIRED", settingsUrl: "/settings#minutes" });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
   it("uses personal key on every fallback and redacts upstream bodies from responses", async () => {
     await saveGeminiKey("alice", key);
@@ -57,7 +59,7 @@ describe("authenticated AI dispatch and quota", () => {
     expect(fetchMock.mock.calls.every(([, options]) => options.headers.Authorization === `Bearer ${key}`)).toBe(true);
     expect(await getAiAccountStatus("alice")).toMatchObject({ freeUsed: 0, freePending: 0 });
   });
-  it("releases quota after upstream failure and refuses invalid modes", async () => {
+  it("preserves recording minutes after an upstream failure and refuses invalid modes", async () => {
     fetchMock.mockImplementation(() => new Response("not found", { status: 404 }));
     expect((await POST(req(summaryBody()))).status).toBe(503);
     expect(await getAiAccountStatus("alice")).toMatchObject({ freeUsed: 0, freePending: 0 });

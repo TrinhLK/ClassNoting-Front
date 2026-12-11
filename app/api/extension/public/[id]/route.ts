@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { getMinuteBalance } from "@/app/lib/minute-account";
 import { NextResponse } from "next/server";
 import { checkRateLimit } from "@/app/lib/rate-limit";
 import { getExtSession } from "@/app/lib/ext-sessions";
@@ -31,6 +32,9 @@ export async function GET(
       return timingSafeEqual(candidate, Buffer.from(stored, "hex"));
     });
     if (!valid) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    if (!(await getMinuteBalance(session.ownerUid)).canUsePremium) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
     if (session.status === "live" && Date.now() - (session.updatedAt || session.startedAt) >= STALE_SESSION_MS) {
       await endStaleSessions(session.ownerUid);
       session = await getExtSession(id);

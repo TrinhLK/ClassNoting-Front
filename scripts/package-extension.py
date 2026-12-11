@@ -9,16 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "extension"
 manifest = json.loads((SOURCE / "manifest.json").read_text())
 # Development keeps localhost support; the distributed package does not.
-manifest["host_permissions"] = [
-    "https://meet.google.com/*",
-    "https://smart-noting.vercel.app/*",
-    "https://noting.io.vn/*",
-    "https://ez.noting.io.vn/*",
-]
-manifest["externally_connectable"]["matches"] = [
-    "https://smart-noting.vercel.app/*", "https://noting.io.vn/*", "https://ez.noting.io.vn/*"
-]
-manifest["homepage_url"] = "https://noting.io.vn/extension"
+for section, key in ((manifest, "host_permissions"), (manifest["externally_connectable"], "matches")):
+    section[key] = [pattern for pattern in section[key] if not pattern.startswith("http://localhost:")]
 files = sorted((SOURCE / "src").glob("*.js")) + sorted((SOURCE / "src").glob("*.html"))
 files += [SOURCE / "icons" / f"icon{size}.png" for size in (16, 48, 128)]
 out = ROOT / "artifacts" / "chrome-web-store"

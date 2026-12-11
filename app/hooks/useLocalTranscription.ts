@@ -3,6 +3,9 @@ import { formatTranscriptText, formatWords } from "../lib/utils";
 import {
     downsampleBuffer,
     splitSpeakerTurns,
+    REALTIME_BUFFER_SIZE,
+    MEET_REALTIME_BUFFER_SIZE,
+    MEET_REALTIME_PAUSE_SECONDS,
     MAX_AUDIO_BUFFER_SIZE,
     CONNECT_TIMEOUT_MS,
     MAX_RECONNECT_ATTEMPTS,
@@ -17,9 +20,12 @@ export type { TranscriptSegment };
 
 export default function useLocalTranscription(
     onFinal?: (data: any) => void,
-    onPermanentError?: (code: number) => void
+    onPermanentError?: (code: number) => void,
+    { meetRecording = false }: { meetRecording?: boolean } = {}
 ) {
     const serverUrl = process.env.NEXT_PUBLIC_REALTIME_PROCESSING_SERVER || "wss://asr.noting.io.vn";
+    const bufferSize = meetRecording ? MEET_REALTIME_BUFFER_SIZE : REALTIME_BUFFER_SIZE;
+    const maxBufferedChunks = MAX_AUDIO_BUFFER_SIZE * (REALTIME_BUFFER_SIZE / bufferSize);
     // --- STATE ---
     const [segments, setSegments] = useState<TranscriptSegment[]>([]);
     const [interimContent, setInterimContent] = useState<string>("");
@@ -139,7 +145,8 @@ export default function useLocalTranscription(
         if (connectTimeoutRef.current) clearTimeout(connectTimeoutRef.current);
 
         protocolRef.current = 0;
-        const finalUrl = buildRealtimeUrl(serverUrl, language);
+        const finalUrl = buildRealtimeUrl(serverUrl, language,
+            meetRecording ? { pauseSeconds: MEET_REALTIME_PAUSE_SECONDS } : undefined);
         const ws = new WebSocket(finalUrl);
         socketRef.current = ws;
 
@@ -226,14 +233,15 @@ export default function useLocalTranscription(
                 }, delay);
             } else {
                 setConnectionError(
-                    `Mất kết nối máy chủ ASR sau ${maxReconnectAttempts} lần thử (lỗi ${event.code}). Bấm nút ghi âm để kết nối lại — dữ liệu đã ghi vẫn được giữ.`
+                    `Mất kết nối máy chủ phiên âm sau ${maxReconnectAttempts} lần thử (lỗi ${event.code}).`
                 );
                 isReconnectingRef.current = false;
+                isListeningRef.current = false;
                 setIsListening(false);
                 onPermanentErrorRef.current?.(event.code);
             }
         };
-    }, [serverUrl, handleServerResponse]);
+    }, [serverUrl, handleServerResponse, meetRecording]);
 
     const startListening = async (rawStream: MediaStream, startTimeOffset: number = 0, language: string = "vi") => {
         await drainRef.current;
@@ -271,7 +279,7 @@ export default function useLocalTranscription(
             const audioContext = new AudioContext();
             audioContextRef.current = audioContext;
             const source = audioContext.createMediaStreamSource(rawStream);
-            const processor = audioContext.createScriptProcessor(8192, 1, 1);
+            const processor = audioContext.createScriptProcessor(bufferSize, 1, 1);
             processorRef.current = processor;
 
             source.connect(processor);
@@ -285,7 +293,7 @@ export default function useLocalTranscription(
                 samplesRef.current += pcmData.length;
                 if (!ws || ws.readyState !== WebSocket.OPEN || protocolRef.current < 2) {
                     audioBufferRef.current.push(pcmData);
-                    if (audioBufferRef.current.length > MAX_AUDIO_BUFFER_SIZE) audioBufferRef.current.shift();
+                    if (audioBufferRef.current.length > maxBufferedChunks) audioBufferRef.current.shift();
                     return;
                 }
                 const buffered = audioBufferRef.current.splice(0);
@@ -307,6 +315,7 @@ export default function useLocalTranscription(
         const draining = (async () => {
         isListeningRef.current = false;
         setIsListening(false);
+        setConnectionError(null);
         if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
         reconnectTimeoutRef.current = null;
         if (connectTimeoutRef.current) clearTimeout(connectTimeoutRef.current);
@@ -346,10 +355,20 @@ export default function useLocalTranscription(
         return draining;
     };
 
+    const retryConnection = useCallback(() => {
+        if (!audioContextRef.current || clientCloseRef.current || isListeningRef.current) return;
+        reconnectAttemptsRef.current = 0;
+        isListeningRef.current = true;
+        setIsListening(true);
+        setConnectionError("Đang kết nối lại máy chủ phiên âm…");
+        setupWebSocket(languageRef.current);
+    }, [setupWebSocket]);
+
     // [P1] Tự kết nối lại NGAY khi máy có mạng trở lại (thay vì chờ backoff tiếp)
     useEffect(() => {
         const handleOnline = () => {
-            if (!isListeningRef.current || !isReconnectingRef.current) return;
+            if (!isListeningRef.current) return retryConnection();
+            if (!isReconnectingRef.current) return;
             if (reconnectTimeoutRef.current) {
                 clearTimeout(reconnectTimeoutRef.current);
                 reconnectTimeoutRef.current = null;
@@ -359,7 +378,7 @@ export default function useLocalTranscription(
         };
         window.addEventListener("online", handleOnline);
         return () => window.removeEventListener("online", handleOnline);
-    }, [setupWebSocket]);
+    }, [retryConnection, setupWebSocket]);
 
     // Cleanup khi unmount: dọn toàn bộ WS + timer + audio (tránh leak/retry mồ côi)
     useEffect(() => {
@@ -383,5 +402,5 @@ export default function useLocalTranscription(
         setInterimContent("");
     };
 
-    return { segments, interimContent, isListening, connectionError, startListening, stopListening, resetTranscript };
+    return { segments, interimContent, isListening, connectionError, startListening, stopListening, resetTranscript, retryConnection };
 }

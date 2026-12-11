@@ -7,6 +7,7 @@ import { mockMeeting } from "@/tests/helpers/fixtures";
 import { updateMeetingProcess } from "@/app/lib/db";
 
 vi.mock("@/app/lib/api", () => ({ postGemini: vi.fn(), requestSummary: vi.fn(), uploadAudioToFirebase: vi.fn() }));
+vi.mock("@/app/lib/minute-client", () => ({ minuteRequest: async () => ({ balance: { canUsePremium: true } }) }));
 vi.mock("@/app/lib/db", () => ({ updateMeetingProcess: vi.fn(async () => {}) }));
 vi.mock("@/app/context/AuthContext", () => ({ useAuth: () => ({ user: { uid: "test-user" } }) }));
 vi.mock("@/app/context/GlobalUIProvider", () => ({ useGlobalUI: () => ({

@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { getAdminDb } from "@/app/lib/firebase-admin";
 import { verifyExtensionAuth } from "@/app/lib/extension-auth";
 import { loadMeetingContent, saveMeetingContent } from "@/app/lib/meeting-content";
+import { getMinuteBalance } from "@/app/lib/minute-account";
 import type { Meeting } from "@/app/lib/db";
+import { MEETING_STATUS } from "@/app/lib/constants";
 
 type Context = { params: Promise<{ id: string }> };
 export async function GET(req: Request, ctx: Context) {
@@ -15,6 +17,8 @@ export async function GET(req: Request, ctx: Context) {
     const auth = await verifyExtensionAuth(req);
     if (auth instanceof NextResponse) return auth;
     if (auth.uid !== meeting.userId) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  } else if (!(await getMinuteBalance(meeting.userId)).canUsePremium) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
   const full = await loadMeetingContent(meeting);
   // Shared callers only need content, never internal job IDs or owner metadata.
@@ -29,6 +33,31 @@ export async function PUT(req: Request, ctx: Context) {
   if (!meeting || meeting.userId !== auth.uid) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const body = await req.json();
   if (!Array.isArray(body.segments) || !Array.isArray(body.speakers)) return NextResponse.json({ error: "Invalid content" }, { status: 400 });
+  if (typeof body.transcriptionJobId === "string") {
+    if (!meeting.contentPaged || meeting.jobId !== body.transcriptionJobId || meeting.isDeleted || meeting.status !== MEETING_STATUS.TRANSCRIBING) {
+      return NextResponse.json({ error: "Transcription job changed" }, { status: 409 });
+    }
+    const duration = body.segments.at(-1)?.end;
+    if (!Number.isFinite(duration)) return NextResponse.json({ error: "Invalid transcript" }, { status: 400 });
+    try {
+      const full = await loadMeetingContent(meeting);
+      await saveMeetingContent({
+        ...full,
+        segments: body.segments,
+        speakers: body.speakers,
+        duration,
+        status: MEETING_STATUS.TRANSCRIBED,
+        errorMessage: "",
+        summaryNeedsReview: !!full.summary,
+      }, snap.updateTime);
+      return NextResponse.json({ ok: true });
+    } catch (error) {
+      if ((error as { code?: number }).code === 9) {
+        return NextResponse.json({ error: "Meeting changed while saving" }, { status: 409 });
+      }
+      throw error;
+    }
+  }
   const editable: Partial<Meeting> = {};
   for (const key of ["summary", "objectives", "title"] as const) {
     if (typeof body[key] === "string") editable[key] = body[key];

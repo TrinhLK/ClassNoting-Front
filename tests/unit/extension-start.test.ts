@@ -3,6 +3,33 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import path from 'node:path';
 
+it('uses the new host for API calls even when synced settings still point to Vercel', async () => {
+  const background = readFileSync(path.resolve('extension/src/background.js'), 'utf8');
+  const origin = readFileSync(path.resolve('extension/src/app-origin.js'), 'utf8').replace(/^export /gm, '');
+  const manifest = JSON.parse(readFileSync(path.resolve('extension/manifest.json'), 'utf8'));
+  const syncSettings = { appOrigin: 'https://smart-noting.vercel.app/', autoStart: false, consent: true };
+  const fetch = vi.fn().mockResolvedValue({ ok: true });
+  const { getSettings, apiFetch } = vm.runInNewContext(
+    origin + background.slice(background.indexOf('async function getSettings('), background.indexOf('// Kết thúc 1 session')) +
+      '\n;({ getSettings, apiFetch })',
+    { URL, fetch, chrome: {
+      runtime: { getManifest: () => manifest },
+      storage: {
+        sync: { get: async () => syncSettings },
+        session: { get: async () => ({ idToken: 'test-token' }) },
+      },
+    } },
+  );
+  await expect(getSettings()).resolves.toEqual({ appOrigin: 'https://noting.io.vn', autoStart: false, consent: true });
+  await apiFetch('/api/extension/sessions', undefined, 'GET');
+  expect(fetch.mock.calls[0][0]).toBe('https://noting.io.vn/api/extension/sessions');
+
+  syncSettings.appOrigin = 'http://localhost:6789/';
+  await expect(getSettings()).resolves.toMatchObject({ appOrigin: 'http://localhost:6789' });
+  syncSettings.appOrigin = 'https://noting.io.vn.example.test';
+  await expect(getSettings()).resolves.toMatchObject({ appOrigin: 'https://noting.io.vn' });
+});
+
 it('manual start without a provider uses the API provider so Meet mic gating stays enabled', async () => {
   const code = readFileSync(path.resolve('extension/src/background.js'), 'utf8');
   const startAudioCapture = vi.fn().mockResolvedValue(undefined);
