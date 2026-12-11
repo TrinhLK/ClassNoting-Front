@@ -8,7 +8,7 @@ import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { sanitizeHtml } from "@/app/lib/sanitizeHtml";
-import { normalizeMinuteMarkdown, stripEvidenceReferences } from "@/app/lib/text";
+import { normalizeMinuteMarkdown, stripEvidenceReferences, stripLiveSummaryFailures } from "@/app/lib/text";
 import {
   Sparkles, FileText, AlignLeft, Edit3, Check
 } from "lucide-react";
@@ -132,7 +132,7 @@ export default function SummaryPanel({
     return `${m.toString().padStart(2, "0")}:${sec.toString().padStart(2, "0")}`;
   };
 
-  const readerSummary = normalizeMinuteMarkdown(stripEvidenceReferences(meeting.summary || ""));
+  const readerSummary = normalizeMinuteMarkdown(stripEvidenceReferences(stripLiveSummaryFailures(meeting.summary || "")));
 
   return (
     <div className={`lg:w-2/5 md:w-[350px] bg-slate-50 flex flex-col shrink-0 ${activeTab === "summary" ? "flex flex-1" : "hidden md:flex"}`}>
@@ -151,7 +151,7 @@ export default function SummaryPanel({
               </Link>
             )}
           </div>
-          {meeting.summary ? (
+          {readerSummary ? (
             <div
               onClick={(e) => {
                 const target = e.target as HTMLElement;

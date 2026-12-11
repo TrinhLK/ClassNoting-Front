@@ -23,6 +23,7 @@ type SummaryItem = {
   id: number;
   content: string;
   isLoading: boolean;
+  failed?: boolean;
   timestamp?: number;
 };
 
@@ -194,7 +195,7 @@ export default function LiveRecordingState({
     try {
       const sessionId = aiSessionIdRef.current ??= createAiSessionId("live");
       const prevSummary = latestStateRef.current.summaries
-        .filter(s => !s.isLoading)
+        .filter(s => !s.isLoading && !s.failed)
         .slice(-1)
         .map(s => s.content)
         .join("\n\n");
@@ -209,7 +210,7 @@ export default function LiveRecordingState({
       // Thay vì xóa mục loading, hiển thị thông báo lỗi để người dùng biết
       setSummaries(prev => prev.map(item =>
         item.id === currentId
-          ? { ...item, content: "❌ Lỗi xử lý tóm tắt. Vui lòng thử lại sau.", isLoading: false }
+          ? { ...item, content: "❌ Lỗi xử lý tóm tắt. Vui lòng thử lại sau.", isLoading: false, failed: true }
           : item
       ));
     }
@@ -306,7 +307,7 @@ export default function LiveRecordingState({
         const saveDraft = !meetRecording || now - lastDraftAt >= draftInterval;
         const sessionId = liveSessionIdRef.current;
         const finalSummary = summaries
-          .filter(s => !s.isLoading)
+          .filter(s => !s.isLoading && !s.failed)
           .map(s => `[${formatTime(s.timestamp || 0)}] ${s.content}`)
           .join("\n\n");
         const syncLive = sessionId !== null && (!meetRecording || lastLive?.sessionId !== sessionId
@@ -725,7 +726,7 @@ export default function LiveRecordingState({
 
       // Ghép tóm tắt lại thành 1 chuỗi, kèm mốc thời gian [mm:ss] để MeetingDetail có thể parse
       const finalSummary = summaries
-        .filter(s => !s.isLoading)
+        .filter(s => !s.isLoading && !s.failed)
         .map(s => `[${formatTime(s.timestamp || 0)}] ${s.content}`)
         .join("\n\n");
 

@@ -80,6 +80,11 @@ export const stripEvidenceReferences = (text: string): string => {
     .replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, "\n\n"));
 };
 
+/** Omit status rows written by older versions of the live recorder. */
+export const stripLiveSummaryFailures = (text: string): string => text.split(/\r?\n/)
+  .filter(line => !/^\s*\[\d+:\d{2}\]\s+❌\s+Lỗi xử lý tóm tắt\. Vui lòng thử lại sau\.\s*$/u.test(line))
+  .join("\n").trim();
+
 /** Restore the topic → detail hierarchy when a model flattened Markdown bullets. */
 export const normalizeMinuteMarkdown = (text: string): string => {
   if (!text || text.trimStart().startsWith("<")) return text;
