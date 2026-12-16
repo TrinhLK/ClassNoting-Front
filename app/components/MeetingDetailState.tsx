@@ -158,7 +158,7 @@ export default function MeetingDetailState({
   }, [seekTo]);
 
   return (
-    <div className="flex flex-col h-full bg-slate-50 font-sans text-slate-900">
+    <div className="flex h-full min-h-0 min-w-0 max-w-full flex-col bg-slate-50 font-sans text-slate-900">
       {!isReadOnly && <RefinementControl meeting={meeting} onUpdate={setMeeting} />}
       <MeetingHeader
         meeting={meeting}
@@ -179,7 +179,7 @@ export default function MeetingDetailState({
         formatDuration={formatDuration}
       />
 
-      {!isReadOnly && <div className="mx-4 md:mx-8"><SummaryProgress meeting={meeting} /></div>}
+      {!isReadOnly && <div className="mx-3 shrink-0 md:mx-8"><SummaryProgress meeting={meeting} compactCompleted /></div>}
       {!isReadOnly && meeting.summaryNeedsReview && meeting.summary && (
         <p className="mx-4 md:mx-8 mt-2 text-sm text-amber-700">
           Biên bản hiện tại được tạo trước lần cập nhật transcript hoặc người nói. Hãy tóm tắt lại để đồng bộ nội dung.
@@ -215,7 +215,7 @@ export default function MeetingDetailState({
       )}
 
       {canUsePremium && (
-        <div className="md:hidden bg-white border-b border-slate-200 p-3 grid grid-cols-2 gap-2 shrink-0">
+        <div className="grid min-w-0 shrink-0 grid-cols-2 gap-1.5 border-b border-slate-200 bg-white px-3 py-2 sm:gap-2 md:hidden">
           {!!onSummarize && (
             <button
               onClick={() => setShowTemplateModal(true)}
@@ -240,7 +240,7 @@ export default function MeetingDetailState({
             onClick={handleShare}
             title="Chia sẻ"
             aria-label="Chia sẻ"
-            className="col-span-2 flex items-center justify-center gap-1.5 px-2.5 py-2 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 active:bg-emerald-200 border border-emerald-200 rounded-lg text-sm font-medium transition-colors"
+            className="col-span-2 flex min-w-0 items-center justify-center gap-1.5 px-2.5 py-2 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 active:bg-emerald-200 border border-emerald-200 rounded-lg text-sm font-medium transition-colors"
           >
             <Share2 className="w-4 h-4 shrink-0" />
             <span>Chia sẻ</span>
@@ -252,9 +252,9 @@ export default function MeetingDetailState({
         chatCount={showChatTab ? chatMessages.length : undefined}
         participantCount={hasAttendance ? participantCount : undefined} />
 
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {/* Transcript / Chat Panel */}
-        <div className={`flex-1 flex-col overflow-hidden ${activeTab === "summary" ? "hidden md:flex" : "flex"}`}>
+        <div className={`min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${activeTab === "summary" ? "hidden md:flex" : "flex"}`}>
           {(showChatTab || hasAttendance) && (
             <div className="hidden md:flex items-center gap-1 p-2 px-4 bg-white border-b border-slate-200 shrink-0">
               <button
@@ -284,11 +284,11 @@ export default function MeetingDetailState({
             />
           )}
 
-          <div className="flex-1 overflow-y-auto pb-24">
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto pb-24">
             {showAttendancePanel ? <AttendancePanel meeting={meeting} /> : showChatPanel ? (
               <ChatPanel messages={chatMessages} stats={meeting.chatStats} />
             ) : (
-              <div className="p-4 md:p-8 space-y-2">
+              <div className="p-3 md:p-8 space-y-2">
                 {filteredSegments.length === 0 && (
                   <p className="text-slate-400 text-center py-10">Chưa có nội dung transcript.</p>
                 )}

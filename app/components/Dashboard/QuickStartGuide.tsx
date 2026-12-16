@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight, BookOpen, ChevronDown, FileText, List, Mic,
   MonitorPlay, Save, Share2, Sparkles,
@@ -94,10 +94,12 @@ function Step({
 }
 
 export default function QuickStartGuide({
-  userId, forceOpen = false, onRecord, onViewMeetings,
+  userId, forceOpen = false, compact = false, trailingAction, onRecord, onViewMeetings,
 }: {
   userId: string;
   forceOpen?: boolean;
+  compact?: boolean;
+  trailingAction?: ReactNode;
   onRecord: () => void;
   onViewMeetings: () => void;
 }) {
@@ -105,6 +107,7 @@ export default function QuickStartGuide({
   const opener = useRef<HTMLButtonElement>(null);
   const dismissalKey = `hasSeenQuickStart:${userId}`;
   const [open, setOpen] = useState(() => {
+    if (compact) return forceOpen;
     try {
       return forceOpen || localStorage.getItem(dismissalKey) !== "true";
     } catch {
@@ -126,32 +129,37 @@ export default function QuickStartGuide({
   };
 
   return (
-    <section aria-label="Hướng dẫn sử dụng" className="mb-4 rounded-2xl border border-primary-200 bg-primary-50/70 md:mb-6">
-      <h2>
-        <button
-          ref={opener}
-          type="button"
-          aria-labelledby={`${id}-title`}
-          aria-expanded={open}
-          aria-controls={`${id}-panel`}
-          onClick={() => open ? collapse() : setOpen(true)}
-          className="flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition-colors hover:bg-primary-100/60 sm:px-4"
-        >
-          <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary-600 text-white shadow-sm">
-            <BookOpen className="size-5" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span id={`${id}-title`} className="block text-sm font-bold text-slate-900 sm:text-base">Hướng dẫn sử dụng</span>
-            <span className="mt-0.5 block text-xs font-normal text-slate-600 sm:text-sm">Ghi âm, thu tiếng từ tab họp và tạo biên bản</span>
-          </span>
-          <span aria-hidden="true" className={cn("shrink-0 text-xs font-semibold text-primary-700 sm:text-sm", !open && "hidden sm:block")}>
-            {open ? "Thu gọn" : "Xem hướng dẫn"}
-          </span>
-          <ChevronDown aria-hidden="true" className={cn("size-5 shrink-0 text-primary-700 transition-transform motion-reduce:transition-none", open && "rotate-180")} />
-        </button>
-      </h2>
+    <section aria-label="Hướng dẫn sử dụng" className={compact ? "" : "mb-4 rounded-2xl border border-primary-200 bg-primary-50/70 md:mb-6"}>
+      <div className={compact ? "flex flex-wrap items-center justify-between gap-x-2" : undefined}>
+        <h2>
+          <button
+            ref={opener}
+            type="button"
+            aria-labelledby={`${id}-title`}
+            aria-expanded={open}
+            aria-controls={`${id}-panel`}
+            onClick={() => open ? collapse() : setOpen(true)}
+            className={compact
+              ? "inline-flex min-h-9 items-center gap-2 rounded-md px-1 text-left text-sm font-medium text-slate-600 hover:text-indigo-700"
+              : "flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition-colors hover:bg-primary-100/60 sm:px-4"}
+          >
+            <span aria-hidden="true" className={compact ? "shrink-0" : "grid size-10 shrink-0 place-items-center rounded-xl bg-primary-600 text-white shadow-sm"}>
+              <BookOpen className={compact ? "size-4" : "size-5"} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span id={`${id}-title`} className={compact ? "" : "block text-sm font-bold text-slate-900 sm:text-base"}>Hướng dẫn sử dụng</span>
+              {!compact && <span className="mt-0.5 block text-xs font-normal text-slate-600 sm:text-sm">Ghi âm, thu tiếng từ tab họp và tạo biên bản</span>}
+            </span>
+            {!compact && <span aria-hidden="true" className={cn("shrink-0 text-xs font-semibold text-primary-700 sm:text-sm", !open && "hidden sm:block")}>
+              {open ? "Thu gọn" : "Xem hướng dẫn"}
+            </span>}
+            <ChevronDown aria-hidden="true" className={cn("shrink-0 transition-transform motion-reduce:transition-none", compact ? "size-4" : "size-5 text-primary-700", open && "rotate-180")} />
+          </button>
+        </h2>
+        {trailingAction}
+      </div>
 
-      <div id={`${id}-panel`} hidden={!open} className="border-t border-primary-200/70 p-3 sm:p-4">
+      <div id={`${id}-panel`} hidden={!open} className={compact ? "mt-2 rounded-xl border border-slate-200 bg-white p-3 sm:p-4" : "border-t border-primary-200/70 p-3 sm:p-4"}>
         <div role="group" aria-label="Chọn nội dung hướng dẫn" className="grid grid-cols-3 gap-1.5 sm:gap-2">
           {topics.map(({ id: topicId, label, icon: Icon }, index) => (
             <button

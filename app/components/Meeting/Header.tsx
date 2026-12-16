@@ -46,6 +46,8 @@ export default function MeetingHeader({
   return (
     <PageHeader
       variant="default"
+      className="min-w-0 gap-1 px-2 sm:gap-3 sm:px-4"
+      titleClassName="line-clamp-2 break-words md:truncate"
       sticky
       onBack={onBack}
       title={meeting.title}
@@ -54,17 +56,17 @@ export default function MeetingHeader({
         <>
           {!isReadOnly && canUsePremium && (
             <Button variant="outline" size="sm" onClick={onShare} leftIcon={<Share2 className="w-4 h-4" />}
-              className="hidden sm:flex text-emerald-700 border-emerald-200 bg-emerald-50 hover:bg-emerald-100">
+              className="hidden md:flex text-emerald-700 border-emerald-200 bg-emerald-50 hover:bg-emerald-100">
               Chia sẻ
             </Button>
           )}
 
           {!isReadOnly && canUsePremium && <div ref={menuRef} className="relative">
-            <Button variant="outline" size="sm" onClick={() => setShowExportMenu(!showExportMenu)} leftIcon={<Download className="w-4 h-4" />}>
+            <Button variant="outline" size="sm" aria-label="Tải xuống" className="min-h-9 px-2.5 md:px-3" onClick={() => setShowExportMenu(!showExportMenu)} leftIcon={<Download className="w-4 h-4" />}>
               <span className="hidden md:inline">Tải xuống</span>
             </Button>
             {showExportMenu && (
-              <div className="absolute right-0 top-full mt-2 w-56 bg-white rounded-xl shadow-xl border border-slate-200 z-[100] overflow-hidden animate-in fade-in zoom-in-95 duration-100">
+              <div className="absolute right-0 top-full mt-2 w-56 max-w-[calc(100vw-4rem)] bg-white rounded-xl shadow-xl border border-slate-200 z-[100] overflow-hidden animate-in fade-in zoom-in-95 duration-100">
                 <button onClick={() => { onDownloadAudio(); setShowExportMenu(false); }} className="w-full text-left px-4 py-3 text-sm hover:bg-slate-50 flex items-center gap-3 text-slate-700">
                   <Music className="w-4 h-4 text-pink-500" /> Audio
                 </button>
@@ -103,7 +105,7 @@ export default function MeetingHeader({
           )}
 
           {!isReadOnly && (
-            <Button variant="primary" size="sm" onClick={onEdit} leftIcon={<Edit3 className="w-4 h-4" />}>
+            <Button variant="primary" size="sm" aria-label="Sửa cuộc họp" className="min-h-9 px-2.5 md:px-3" onClick={onEdit} leftIcon={<Edit3 className="w-4 h-4" />}>
               <span className="hidden md:inline">Sửa</span>
             </Button>
           )}

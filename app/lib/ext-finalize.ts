@@ -30,7 +30,7 @@ export interface FinalizeResult {
 }
 
 export type WebRecording = Pick<Meeting, "title" | "createdAt" | "duration" | "segments" | "speakers" | "summary" | "objectives" | "language">
-  & { audioUrl: string };
+  & { audioUrl: string; recordingDraftId?: string };
 
 /**
  * Kết xuất 1 phiên extension thành biên bản (gộp với doc bot nếu có).
@@ -122,10 +122,12 @@ export async function finalizeExtSession(
       ...merged,
       isMinuteOnly: false,
       // The web recording supplies the timeline that matches its audio.
+      ...(recording ? { recordingSavedAt: existing?.recordingSavedAt ?? Date.now() } : {}),
       ...(existing?.audioUrl && existing.extensionSessionId === session.id ? {
         createdAt: existing.createdAt,
         segments: existing.segments,
         speakers: existing.speakers,
+        ...(recording?.recordingDraftId && !existing.recordingDraftId ? { recordingDraftId: recording.recordingDraftId } : {}),
       } : recording ? {
         ...recording,
         status: MEETING_STATUS.COMPLETED,

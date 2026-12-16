@@ -157,14 +157,14 @@ function TranscriptRow({
   };
 
   return (
-    <div className={`flex gap-4 group transition-all duration-300 ${isActive ? "opacity-100" : "opacity-80 hover:opacity-100"}`}>
+    <div className={`group flex min-w-0 gap-2 transition-all sm:gap-4 duration-300 ${isActive ? "opacity-100" : "opacity-80 hover:opacity-100"}`}>
 
       {/* 1. Cột Thời Gian & Nút Play */}
-      <div className="w-16 flex flex-col items-end pt-1 gap-2 flex-shrink-0">
+      <div className="flex w-11 shrink-0 flex-col items-end gap-2 pt-1 sm:w-16">
         
         <div className="relative group/time">
           <input
-            className={`text-xs font-mono text-right bg-transparent border-b border-transparent focus:border-indigo-500 outline-none w-14
+            className={`text-xs font-mono text-right bg-transparent border-b border-transparent focus:border-indigo-500 outline-none w-11 sm:w-14
                       ${isActive ? "text-indigo-600 font-bold" : "text-slate-400"}
                   `}
             value={timeStr}
@@ -197,7 +197,7 @@ function TranscriptRow({
 
       {/* 2. Cột Nội Dung */}
       <div
-        className={`flex-1 p-4 rounded-xl border transition-all relative group/content 
+        className={`min-w-0 flex-1 p-2.5 sm:p-4 rounded-xl border transition-all relative group/content
             ${isActive ? "bg-indigo-50 border-indigo-200 shadow-sm" : "bg-white border-transparent hover:border-slate-200"}
         `}
         // Double click để vào chế độ sửa nhanh
@@ -229,14 +229,14 @@ function TranscriptRow({
         </div>
 
         {/* Speaker Name */}
-        <div className="group/spk relative inline-block mb-1">
+        <div className="group/spk relative mb-1 inline-block max-w-full">
           <button
             // SỬA: Chuyển sang onClick, bỏ group-hover
             onClick={(e) => {
               e.stopPropagation(); // Tránh kích hoạt play audio
               setShowSpeakerMenu(!showSpeakerMenu);
             }}
-            className={`text-xs font-bold px-2 py-1 rounded border flex items-center gap-1 transition-colors ${speaker.color}`}
+            className={`text-xs font-bold px-2 py-1 rounded border flex max-w-full flex-wrap items-center gap-1 text-left [overflow-wrap:anywhere] transition-colors ${speaker.color}`}
           >
             {speaker.name}{segment.uncertain && <span className="ml-2 text-amber-600 text-xs" title="Danh tính người nói chưa được xác nhận">Chưa xác nhận</span>}
             <ChevronDown className="w-3 h-3 opacity-50" />
@@ -255,7 +255,7 @@ function TranscriptRow({
               />
 
               {/* Dropdown Menu */}
-              <div className="absolute top-full left-0 mt-1 w-48 bg-white border rounded-lg shadow-xl z-50 py-1 max-h-60 overflow-y-auto animate-in fade-in zoom-in-95 duration-100">
+              <div className="absolute top-full left-0 mt-1 w-48 max-w-[calc(100vw-6rem)] bg-white border rounded-lg shadow-xl z-50 py-1 max-h-60 overflow-y-auto animate-in fade-in zoom-in-95 duration-100">
                 {onRenameSpeaker && (
                   <form className="p-2 border-b" onSubmit={(event) => {
                     event.preventDefault();
@@ -302,7 +302,7 @@ function TranscriptRow({
               placeholder="Nhập nội dung hội thoại..."
             />
           ) : (
-            <div onClick={() => !isActive && onSeek(segment.start)} className="cursor-text">
+            <div onClick={() => !isActive && onSeek(segment.start)} className="cursor-text [overflow-wrap:anywhere]">
               {renderKaraokeText()}
             </div>
           )}

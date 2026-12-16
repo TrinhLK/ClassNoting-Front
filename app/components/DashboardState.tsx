@@ -1,9 +1,9 @@
 "use client";
-import SummaryProgress from "./Meeting/SummaryProgress";
-
 import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
-import { useDashboardMeetings } from "../hooks/useDashboardMeetings";
+import { useSearchParams } from "next/navigation";
+import { useDashboardMeetings, type DraftBackup } from "../hooks/useDashboardMeetings";
+import Link from "next/link";
+import { Puzzle } from "lucide-react";
 import {
   Meeting,
   toggleTrashMeeting,
@@ -16,8 +16,6 @@ import RecordSetupModal from "./Dashboard/RecordSetupModal";
 import Header from "./Dashboard/Header";
 import LiveSessionManager from "./Dashboard/LiveSessionManager";
 import ExtLiveBanner from "./Dashboard/ExtLiveBanner";
-import ExtensionSetupCard from "./ExtensionSetupCard";
-import StatsCards from "./Dashboard/StatsCards";
 import QuickStartGuide from "./Dashboard/QuickStartGuide";
 import MeetingListView from "./Dashboard/MeetingListView";
 import { MEETING_STATUS } from "../lib/constants";
@@ -70,18 +68,15 @@ export default function DashboardState({
   onOpenBot: () => void;
   refreshSignal: number;
 }) {
-  const { user, login, logout } = useAuth();
+  const { user } = useAuth();
   const { toast, confirm } = useGlobalUI();
   const searchParams = useSearchParams();
-  const router = useRouter();
   const [isFinalizing, setIsFinalizing] = useState<string | null>(null);
   const [draftToLink, setDraftToLink] = useState<Meeting | null>(null);
   const currentTab = (searchParams.get("tab") === "trash" ? "trash" : "all") as DashboardTab;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const meetingListRef = useRef<HTMLElement>(null);
-  const hasShownDraftWarning = useRef(false);
-  const [uploadLanguage, setUploadLanguage] = useState<"vi" | "en">("vi");
-  const [liveLanguage, setLiveLanguage] = useState<"vi" | "en">("vi");
+  const [dashboardView, setDashboardView] = useState<"meetings" | "live">("meetings");
   const bulkLock = useRef(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -96,20 +91,24 @@ export default function DashboardState({
   const [isLiveLoading, setIsLiveLoading] = useState(false);
   const [liveLanguageState, setLiveLanguageState] = useState<"vi" | "en">("vi");
 
-  const { meetings, loading, updateTitle, error: loadError, refresh: loadMeetings } = useDashboardMeetings(user?.uid, refreshSignal, count => {
-    if (!hasShownDraftWarning.current) {
-      toast.info(`Bạn có ${count} bản nháp chưa lưu lên Cloud`);
-      hasShownDraftWarning.current = true;
-    }
-  });
+  const { meetings, backups, removeBackup, loading, updateTitle, error: loadError, refresh: loadMeetings } =
+    useDashboardMeetings(user?.uid, refreshSignal);
 
-  const handleTabChange = useCallback((tab: DashboardTab) => {
-    setSelectedIds([]);
-    const params = new URLSearchParams(searchParams.toString());
-    if (tab === "all") params.delete("tab");
-    else params.set("tab", "trash");
-    router.replace(`/?${params.toString()}`);
-  }, [searchParams, router]);
+  const handleRemoveBackup = async (backup: DraftBackup) => {
+    const approved = await confirm({
+      title: "Xóa bản nháp trên thiết bị?",
+      message: "Bản ghi hoàn thành đã lưu trên tài khoản. Thao tác này xóa bản nháp và audio dự phòng trên trình duyệt này.",
+      confirmText: "Xóa bản nháp",
+      type: "danger",
+    });
+    if (!approved) return;
+    try {
+      if (await removeBackup(backup)) toast.success("Đã xóa bản nháp trên thiết bị.");
+      else toast.error("Chưa xác nhận được bản ghi hoàn thành. Vui lòng tải lại và thử lại.");
+    } catch {
+      toast.error("Không thể xóa bản nháp. Vui lòng kiểm tra kết nối và thử lại.");
+    }
+  };
 
   // --- ACTIONS ---
   const handleMoveToTrash = useCallback(async (id: string) => {
@@ -169,7 +168,7 @@ export default function DashboardState({
       setIsFinalizing(m.id);
       toast.info("Đang đồng bộ bản nháp lên cloud...");
 
-      const { getDraftFull, deleteDraft, saveDraftMeta } = await import("../lib/indexedDB");
+      const { getDraftFull, saveDraftMeta } = await import("../lib/indexedDB");
       const draft = await getDraftFull(m.id);
       if (!draft) {
         toast.error("Không tìm thấy dữ liệu bản nháp!");
@@ -187,10 +186,12 @@ export default function DashboardState({
         audioUrl: cloudUrl,
         ...(sessionId ? { source: "extension" as const, extensionSessionId: sessionId } : {}),
       };
-      if (sessionId) await saveDraftMeta(metadata);
+      await saveDraftMeta(metadata);
 
-      const finalMeeting = {
+      const finalMeeting: Meeting = {
         ...metadata,
+        recordingDraftId: m.id,
+        recordingSavedAt: Date.now(),
         status: MEETING_STATUS.COMPLETED,
         jobId: undefined
       };
@@ -201,8 +202,6 @@ export default function DashboardState({
         const { saveMeeting } = await import("../lib/db");
         await saveMeeting(finalMeeting);
       }
-      await deleteDraft(m.id);
-
       setDraftToLink(null);
       toast.success("Đã gửi lên server thành công!");
       loadMeetings();
@@ -328,112 +327,103 @@ export default function DashboardState({
   const openLiveSetup = () => {
     setLiveTitle(generateUniqueLiveTitle(meetings));
     setLiveObjectives("");
-    setLiveLanguageState(liveLanguage);
+    setLiveLanguageState("vi");
     setShowLiveSetupModal(true);
   };
 
-  return (
-    <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
-      <Header
-        currentTab={currentTab}
-        liveLanguage={liveLanguage}
-        onLive={onLive}
-        onOpenDrive={onOpenDrive}
-        onOpenBot={onOpenBot}
-        onLogout={logout}
-      />
+  const onFileSelected = (file: File) => {
+    setSelectedFileForUpload(file);
+    setUploadTitle(file.name.replace(/\.[^/.]+$/, ""));
+    setUploadObjectives("");
+    setUploadLanguageState("vi");
+  };
+  const showMeetings = currentTab === "trash" || dashboardView === "meetings";
 
-      {/* SCROLLABLE AREA */}
-      <div className="flex-1 overflow-y-auto p-4 md:p-8 pb-24 md:pb-8">
-        {currentTab === "all" && <ExtLiveBanner />}
-        {currentTab === "all" && user && (
-          <QuickStartGuide
-            key={user.uid}
-            userId={user.uid}
-            forceOpen={searchParams.get("forceTour")?.toLowerCase() === "true"}
-            onRecord={openLiveSetup}
-            onViewMeetings={() => {
-              requestAnimationFrame(() => {
-                meetingListRef.current?.focus({ preventScroll: true });
-                meetingListRef.current?.scrollIntoView({ block: "start" });
-              });
-            }}
-          />
-        )}
-        {currentTab === "all" && <ExtensionSetupCard />}
-        {currentTab === "all" && meetings.some(m => !m.isDeleted && m.status === MEETING_STATUS.SUMMARIZING) && (
-          <section aria-label="Các cuộc họp đang tóm tắt" className="mb-6 rounded-2xl border border-indigo-200 bg-white p-4">
-            <h2 className="font-bold text-indigo-900">Đang tóm tắt ({meetings.filter(m => !m.isDeleted && m.status === MEETING_STATUS.SUMMARIZING).length})</h2>
-            <div className="mt-3 grid gap-3 md:grid-cols-2">
-              {meetings.filter(m => !m.isDeleted && m.status === MEETING_STATUS.SUMMARIZING).map(m => <div key={m.id}>
-                <button className="font-semibold text-primary-600 hover:underline" onClick={() => onOpenMeeting(m)}>{m.title}</button>
-                <SummaryProgress meeting={m} />
-              </div>)}
-            </div>
-          </section>
-        )}
-        {currentTab === "all" && (
-            <StatsCards
-              onFileSelected={(file) => {
-                setSelectedFileForUpload(file);
-                setUploadTitle(file.name.replace(/\.[^/.]+$/, ""));
-                setUploadObjectives("");
-                setUploadLanguageState(uploadLanguage);
-              }}
-              onLiveClick={openLiveSetup}
-              onMeetingNotesClick={onOpenBot}
-            />
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-slate-50">
+      <Header currentTab={currentTab} onLive={openLiveSetup} onUpload={() => fileInputRef.current?.click()}
+        onOpenDrive={onOpenDrive} onOpenBot={onOpenBot} />
+      <input type="file" ref={fileInputRef} className="hidden" accept="audio/*,video/*" onChange={event => {
+        const file = event.target.files?.[0];
+        if (file) onFileSelected(file);
+      }} />
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-6xl px-4 pb-10 pt-3 sm:px-6 sm:pt-5">
+          {currentTab === "all" && (
+            <>
+              <ExtLiveBanner />
+              <div className="mb-1.5 border-b border-slate-200">
+                <nav aria-label="Danh mục cuộc họp" className="flex shrink-0 items-center gap-4">
+                  <button type="button" aria-pressed={dashboardView === "meetings"} onClick={() => setDashboardView("meetings")}
+                    className="min-h-10 border-b-2 border-transparent px-1 text-sm font-semibold text-slate-600 aria-pressed:border-indigo-600 aria-pressed:text-indigo-700">
+                    Cuộc họp của tôi
+                  </button>
+                  <button type="button" aria-pressed={dashboardView === "live"} onClick={() => setDashboardView("live")}
+                    className="min-h-10 border-b-2 border-transparent px-1 text-sm font-semibold text-slate-600 aria-pressed:border-indigo-600 aria-pressed:text-indigo-700">
+                    Phiên live
+                  </button>
+                </nav>
+              </div>
+              {user && (
+                <div className="mb-4">
+                  <QuickStartGuide key={user.uid} userId={user.uid} compact
+                    trailingAction={(
+                      <Link href="/extension" className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-1 text-sm font-medium text-slate-600 hover:text-indigo-700">
+                        <Puzzle className="size-4" /> <span><span className="hidden sm:inline">Hướng dẫn </span>Extension Meet</span>
+                      </Link>
+                    )}
+                    forceOpen={searchParams.get("forceTour")?.toLowerCase() === "true"}
+                    onRecord={openLiveSetup}
+                    onViewMeetings={() => {
+                      setDashboardView("meetings");
+                      requestAnimationFrame(() => {
+                        meetingListRef.current?.focus({ preventScroll: true });
+                        meetingListRef.current?.scrollIntoView({ block: "start" });
+                      });
+                    }}
+                  />
+                </div>
+              )}
+            </>
           )}
 
-          <div className={currentTab === "all" ? "grid grid-cols-1 lg:grid-cols-2 gap-5 items-start" : ""}>
-          <section ref={meetingListRef} tabIndex={-1} aria-label="Cuộc họp của tôi" className="min-w-0">
-          <h2 className="font-bold text-slate-800 mb-4">{currentTab === "all" ? "Cuộc họp của tôi" : "Thùng rác"}</h2>
-          {loadError && <p role="alert" className="mb-4 text-red-600">{loadError}</p>}
-          <fieldset disabled={bulkDeleting} className="min-w-0" aria-busy={bulkDeleting}>
-          {bulkDeleting && <p role="status" className="mb-2 text-sm text-slate-500">Đang xử lý xóa cuộc họp…</p>}
-          <MeetingListView
-            meetings={filteredMeetings}
-            currentTab={currentTab}
-            selectedIds={selectedIds}
-            loading={loading}
-            loadingMore={false}
-            isFinalizing={isFinalizing}
-            hasMore={false}
-            onLoadMore={() => {}}
-            onToggleSelect={toggleSelect}
-            onToggleSelectAll={toggleSelectAll}
-            onOpenMeeting={onOpenMeeting}
-            onReprocess={onReprocess}
-            onFinalizeDraft={handleFinalizeDraft}
-            onMoveToTrash={handleMoveToTrash}
-            onRestore={handleRestore}
-            onDeleteForever={handleDeleteForever}
-            onRename={handleRename}
-            onMoveSelectedToTrash={handleMoveSelectedToTrash}
-            onDeleteSelected={handleDeleteSelected}
-            onEmptyTrash={handleEmptyTrash}
-            onClearSelection={clearSelection}
-            onNavigateToUpload={() => {
-              const fileInput = document.createElement('input');
-              fileInput.type = 'file';
-              fileInput.accept = 'audio/*,video/*';
-              fileInput.onchange = () => {
-                const file = fileInput.files?.[0];
-                if (file) {
-                  setSelectedFileForUpload(file);
-                  setUploadTitle(file.name.replace(/\.[^/.]+$/, ""));
-                  setUploadObjectives("");
-                  setUploadLanguageState(uploadLanguage);
-                }
-              };
-              fileInput.click();
-            }}
-            onNavigateToLive={openLiveSetup}
-          />
-          </fieldset>
-          </section>
-          {currentTab === "all" && <div className="min-w-0"><LiveSessionManager refreshSignal={refreshSignal} /></div>}
-          </div>
+          {showMeetings ? (
+            <section ref={meetingListRef} tabIndex={-1} aria-label={currentTab === "all" ? "Cuộc họp của tôi" : "Thùng rác"} className="min-w-0">
+              {loadError && <p role="alert" className="mb-4 text-red-600">{loadError}</p>}
+              <fieldset disabled={bulkDeleting} className="min-w-0" aria-busy={bulkDeleting}>
+                {bulkDeleting && <p role="status" className="mb-2 text-sm text-slate-500">Đang xử lý xóa cuộc họp…</p>}
+                <MeetingListView
+                  meetings={filteredMeetings}
+                  backups={backups}
+                  onRemoveBackup={handleRemoveBackup}
+                  currentTab={currentTab}
+                  selectedIds={selectedIds}
+                  loading={loading}
+                  loadingMore={false}
+                  isFinalizing={isFinalizing}
+                  hasMore={false}
+                  onLoadMore={() => {}}
+                  onToggleSelect={toggleSelect}
+                  onToggleSelectAll={toggleSelectAll}
+                  onOpenMeeting={onOpenMeeting}
+                  onReprocess={onReprocess}
+                  onFinalizeDraft={handleFinalizeDraft}
+                  onMoveToTrash={handleMoveToTrash}
+                  onRestore={handleRestore}
+                  onDeleteForever={handleDeleteForever}
+                  onRename={handleRename}
+                  onMoveSelectedToTrash={handleMoveSelectedToTrash}
+                  onDeleteSelected={handleDeleteSelected}
+                  onEmptyTrash={handleEmptyTrash}
+                  onClearSelection={clearSelection}
+                  onNavigateToUpload={() => fileInputRef.current?.click()}
+                  onNavigateToLive={openLiveSetup}
+                />
+              </fieldset>
+            </section>
+          ) : <LiveSessionManager refreshSignal={refreshSignal} />}
+        </div>
       </div>
 
       <RecordSetupModal

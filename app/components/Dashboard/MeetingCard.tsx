@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, useRef, type KeyboardEvent } from "react";
 import { Calendar, Clock, RotateCcw, Edit3, Trash2, FolderOpen, Loader2, Wand2, Pencil } from "lucide-react";
+import type { DraftBackup } from "@/app/hooks/useDashboardMeetings";
 import type { Meeting } from "@/app/lib/db";
 import { MEETING_STATUS, type MeetingStatus } from "@/app/lib/constants";
 import { cn } from "@/app/lib/cn";
@@ -11,6 +12,8 @@ import Tooltip from "@/app/components/ui/Tooltip";
 
 interface MeetingCardProps {
   meeting: Meeting;
+  backups?: DraftBackup[];
+  onRemoveBackup?: (backup: DraftBackup) => Promise<void>;
   currentTab: "all" | "trash";
   isSelected: boolean;
   isFinalizing: boolean;
@@ -35,7 +38,7 @@ const REPROCESS_STATUS: MeetingStatus[] = [
 ];
 
 export default function MeetingCard({
-  meeting, currentTab, isSelected, isFinalizing,
+  meeting, backups, onRemoveBackup, currentTab, isSelected, isFinalizing,
   onToggleSelect, onOpen, onReprocess, onFinalizeDraft,
   onMoveToTrash, onRestore, onDeleteForever, onRename
 }: MeetingCardProps) {
@@ -99,7 +102,7 @@ export default function MeetingCard({
     : "primary";
 
   const colorMap: Record<string, { bg: string; text: string }> = {
-    primary: { bg: "bg-primary-100", text: "text-primary-600" },
+    primary: { bg: "bg-slate-100", text: "text-slate-600" },
     success: { bg: "bg-emerald-100", text: "text-emerald-700" },
     danger:  { bg: "bg-red-100",    text: "text-red-600" },
     warning: { bg: "bg-blue-100",   text: "text-blue-600" },
@@ -109,14 +112,14 @@ export default function MeetingCard({
     <div
       onClick={() => !isEditingTitle && canOpen && onOpen()}
       className={cn(
-        "group bg-white rounded-2xl border p-4 transition-all",
+        "group rounded-xl border bg-white p-3 transition-all sm:p-4",
         isSelected
           ? "border-primary-300 bg-primary-50/30 ring-2 ring-primary-200"
           : "border-slate-200 hover:border-slate-300 hover:shadow-sm",
         canOpen && !isEditingTitle ? "cursor-pointer" : isEditingTitle ? "" : "opacity-60"
       )}
     >
-      <div className="flex items-start gap-3">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 sm:grid-cols-[auto_auto_minmax(0,1fr)_auto]">
         <button
           onClick={(e) => { e.stopPropagation(); onToggleSelect(); }}
           className="mt-1 shrink-0"
@@ -136,7 +139,7 @@ export default function MeetingCard({
           </div>
         </button>
 
-        <Avatar name={meeting.title} size="md" colorScheme={colorMap[avatarKey]} />
+        <div className="hidden sm:block"><Avatar name={meeting.title} size="md" colorScheme={colorMap[avatarKey]} /></div>
 
         <div className="flex-1 min-w-0">
           {isEditingTitle ? (
@@ -156,7 +159,7 @@ export default function MeetingCard({
             </div>
           ) : (
             <div className="group flex items-start gap-1 min-w-0">
-              <h3 className="font-bold text-slate-800 truncate min-w-0" title={meeting.title}>
+              <h3 className="min-w-0 break-words font-bold text-slate-800 sm:truncate" title={meeting.title}>
                 {meeting.title}
               </h3>
               {onRename && (
@@ -186,10 +189,15 @@ export default function MeetingCard({
               {formatDuration(meeting.duration)}
             </span>
           </div>
-          <div className="mt-2">
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <Badge status={meeting.status} />
+            {onRemoveBackup && backups?.map(backup => (
+              <DraftCountdown key={backup.draft.id} backup={backup} onRemove={onRemoveBackup} />
+            ))}
           </div>
-          <SummaryProgress meeting={meeting} />
+          {(meeting.status === MEETING_STATUS.SUMMARIZING || meeting.summaryProgress?.stage === "failed") && (
+            <SummaryProgress meeting={meeting} />
+          )}
           {meeting.status === MEETING_STATUS.FAILED && meeting.errorMessage && (
             <p className="mt-1.5 text-xs text-red-600 truncate" title={meeting.errorMessage}>
               {meeting.errorMessage}
@@ -197,7 +205,7 @@ export default function MeetingCard({
           )}
         </div>
 
-        <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+        <div className="col-start-2 flex items-center gap-1 justify-self-end sm:col-start-auto" onClick={(e) => e.stopPropagation()}>
           {currentTab === "all" && (REPROCESS_STATUS as readonly MeetingStatus[]).some(s => s === meeting.status) && (
             <Tooltip content="Xử lý lại">
               <button onClick={onReprocess} className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors">
@@ -251,5 +259,47 @@ export default function MeetingCard({
         </div>
       </div>
     </div>
+  );
+}
+
+
+function DraftCountdown({ backup, onRemove }: { backup: DraftBackup; onRemove: (backup: DraftBackup) => Promise<void> }) {
+  const [now, setNow] = useState(Date.now);
+  const [busy, setBusy] = useState(false);
+  const expiresAt = backup.expiresAt;
+  useEffect(() => {
+    if (!expiresAt || expiresAt <= Date.now()) {
+      setNow(Date.now());
+      return;
+    }
+    const tick = () => {
+      const time = Date.now();
+      setNow(time);
+      if (time >= expiresAt) clearInterval(timer);
+    };
+    const timer = setInterval(tick, 1000);
+    tick();
+    return () => clearInterval(timer);
+  }, [expiresAt]);
+
+  const remaining = Math.max(0, Math.ceil((expiresAt - now) / 1000));
+  const time = [Math.floor(remaining / 3600), Math.floor(remaining / 60) % 60, remaining % 60]
+    .map(part => String(part).padStart(2, "0")).join(":");
+
+  return (
+    <button type="button" disabled={busy} title="Xóa ngay bản nháp trên thiết bị"
+      aria-label={`Xóa ngay bản nháp ${backup.draft.title} trên thiết bị`}
+      onClick={async event => {
+        event.stopPropagation();
+        setBusy(true);
+        try { await onRemove(backup); }
+        finally { setBusy(false); }
+      }}
+      className="inline-flex min-h-8 max-w-full flex-wrap items-center gap-x-1.5 rounded-md border border-slate-200 px-2 text-xs text-slate-600 hover:border-red-200 hover:text-red-700 disabled:opacity-50">
+      <Clock className="size-3" aria-hidden="true" />
+      {!expiresAt ? "Xóa bản nháp" : !remaining ? "Bản nháp đến hạn xóa" : (
+        <>Xóa nháp sau <span className="font-mono tabular-nums">{time}</span></>
+      )}
+    </button>
   );
 }

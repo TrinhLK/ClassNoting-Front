@@ -27,7 +27,7 @@ export default function AppShell({ children, hideTopbar: hideTopbarProp = false 
 
   if (loading) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-slate-50">
+      <div className="h-dvh w-full flex items-center justify-center bg-slate-50">
         <Spinner size="xl" />
       </div>
     );
@@ -36,7 +36,7 @@ export default function AppShell({ children, hideTopbar: hideTopbarProp = false 
   if (!user) return null;
 
   return (
-    <div className="flex h-screen bg-slate-50 overflow-hidden">
+    <div className="flex h-dvh w-full min-w-0 bg-slate-50 overflow-hidden">
       {/* Desktop Sidebar */}
       <Sidebar />
 
@@ -46,7 +46,7 @@ export default function AppShell({ children, hideTopbar: hideTopbarProp = false 
       </MobileDrawer>
 
       {/* Main */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {!hideTopbar && <Topbar onOpenMobileMenu={() => setMobileMenuOpen(true)} />}
 
         {/* Floating hamburger on mobile when topbar is hidden (but not for live recording) */}
@@ -67,7 +67,7 @@ export default function AppShell({ children, hideTopbar: hideTopbarProp = false 
         }} />
 
         <CommandPalette />
-        <main className="flex-1 overflow-hidden relative">
+        <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           {children}
         </main>
       </div>

@@ -66,6 +66,7 @@ export function useSummarize(onRefresh?: () => void) {
           const finalMeeting = {
             ...draftFull.meta,
             audioUrl: url,
+            recordingDraftId: meetingId,
             status: MEETING_STATUS.SUMMARIZING,
             summaryProgress: progress('preparing'),
             jobId: undefined,
@@ -96,6 +97,7 @@ export function useSummarize(onRefresh?: () => void) {
 
       await updateMeetingProcess(meetingId, {
         status: MEETING_STATUS.COMPLETED,
+        ...(isDraft ? { recordingSavedAt: Date.now() } : {}),
         summaryProgress: progress('completed'),
         summary: summary,
         summaryWordTemplate: wordTemplate?.wordSource || deleteFieldValue(),
@@ -103,15 +105,6 @@ export function useSummarize(onRefresh?: () => void) {
         summaryNeedsReview: false,
         errorMessage: deleteFieldValue<string>(),
       });
-
-      if (isDraft) {
-        try {
-          const { deleteDraft } = await import("../lib/indexedDB");
-          await deleteDraft(meetingId);
-        } catch (cleanupErr) {
-          console.warn("Không thể xóa draft local:", cleanupErr);
-        }
-      }
 
       toast.success(`Đã tóm tắt xong cuộc họp!`);
     } catch (error: any) {

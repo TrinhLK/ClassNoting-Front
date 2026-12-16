@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import type { Meeting } from '@/app/lib/db';
 import { summaryProgressView } from '@/app/lib/summary-progress';
 
-export default function SummaryProgress({meeting}: {meeting: Meeting}) {
+export default function SummaryProgress({ meeting, compactCompleted }: { meeting: Meeting; compactCompleted?: boolean }) {
   const [now, setNow] = useState(Date.now);
   const progress = meeting.summaryProgress;
   const active = meeting.status === 'summarizing' || (progress && !['completed', 'failed'].includes(progress.stage));
@@ -15,6 +15,12 @@ export default function SummaryProgress({meeting}: {meeting: Meeting}) {
   }, [active, progress?.operationId]);
   const view = summaryProgressView(progress, meeting.status, now);
   if (!view) return null;
+  if (compactCompleted && progress?.stage === "completed") {
+    return <p className="my-2 break-words text-xs text-slate-600 md:my-3">
+      <span className="font-semibold text-emerald-700">Đã hoàn thành tóm tắt</span>
+      {progress.templateName && <span> · {progress.templateName}</span>}
+    </p>;
+  }
   const elapsed = view.elapsed === null ? '' : `${Math.floor(view.elapsed/60)}:${String(view.elapsed%60).padStart(2,'0')}`;
   return <div className={`mt-3 rounded-lg border p-3 text-xs ${view.needsAttention ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-indigo-100 bg-indigo-50 text-indigo-900'}`}>
     <div className="flex flex-wrap items-center justify-between gap-2">

@@ -101,6 +101,7 @@ export default function LiveRecordingState({
   const { toast, confirm } = useGlobalUI();
   const saveInFlight = useRef(false);
   const startInFlight = useRef(false);
+  const recordingSaved = useRef(false);
   const captureCancelled = useRef(false);
   const autoSaveOnLimit = useRef<() => void>(() => {});
   const { allowance, isReconnecting: isAllowanceReconnecting, start: authorizeRecording, stop: releaseRecording } = useRecordingAllowance(
@@ -371,6 +372,8 @@ export default function LiveRecordingState({
             summary: finalSummary,
             speakers: speakersFromSegments(finalSegments),
             isDeleted: false,
+            source: extensionSessionId ? "extension" : "live",
+            ...(extensionSessionId ? { extensionSessionId } : {}),
             objectives: objectives.trim() || undefined
           });
 
@@ -392,7 +395,7 @@ export default function LiveRecordingState({
       }
     };
     const interval = setInterval(() => {
-      if (saveInFlight.current || draftWriteRef.current) return;
+      if (saveInFlight.current || recordingSaved.current || draftWriteRef.current) return;
       if (!latestStateRef.current.isRecording && latestStateRef.current.timer === 0) return;
       draftWriteRef.current = persist().finally(() => { draftWriteRef.current = null; });
     }, meetRecording ? 1000 : draftInterval);
@@ -788,33 +791,27 @@ export default function LiveRecordingState({
         ...draft,
         id: liveSessionIdRef.current || draftIdRef.current,
         audioUrl,
+        recordingDraftId: draftIdRef.current,
+        recordingSavedAt: Date.now(),
         status: MEETING_STATUS.COMPLETED,
       } as const;
-      if (extensionSessionId) {
-        try {
-          const { saveDraftMeta } = await import("../lib/indexedDB");
-          await saveDraftMeta({ ...meeting, id: draftIdRef.current });
-        } catch (error) {
-          console.warn("Không lưu được liên kết audio của bản nháp", error);
-        }
+      try {
+        const { saveDraftMeta } = await import("../lib/indexedDB");
+        await saveDraftMeta({ ...draft, id: draftIdRef.current, audioUrl });
+      } catch (error) {
+        console.warn("Không lưu được liên kết audio của bản nháp", error);
       }
       const savedMeetingId = extensionSessionId
         ? await saveExtensionRecording(extensionSessionId, meeting, await user.getIdToken())
         : meeting.id;
       if (!extensionSessionId) await saveMeeting(meeting);
+      recordingSaved.current = true;
 
       const completeProcessing = async () => {
         try {
           if (premiumRef.current) await postGemini({ mode: "speaker_names", text: "Đối chiếu tên sau khi lưu ghi âm", sessionId: `speakers-${savedMeetingId}`, aiMeeting: { kind: "meeting", id: savedMeetingId } });
         } catch (error) {
           toast.warning(error instanceof Error ? error.message : "Đã lưu audio, chưa đối chiếu được tên người nói");
-        }
-
-        try {
-          const { deleteDraft } = await import("../lib/indexedDB");
-          await deleteDraft(draftIdRef.current);
-        } catch (err) {
-          console.error("Failed to delete draft:", err);
         }
 
         // Queue the full-audio pass; failure must not discard the saved live transcript.

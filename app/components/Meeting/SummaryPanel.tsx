@@ -135,10 +135,10 @@ export default function SummaryPanel({
   const readerSummary = normalizeMinuteMarkdown(stripEvidenceReferences(stripLiveSummaryFailures(meeting.summary || "")));
 
   return (
-    <div className={`lg:w-2/5 md:w-[350px] bg-slate-50 flex flex-col shrink-0 ${activeTab === "summary" ? "flex flex-1" : "hidden md:flex"}`}>
-      <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6 pb-32">
-        <div className="bg-white rounded-xl shadow-sm border border-orange-100 p-5">
-          <div className="flex items-center justify-between mb-4 pb-2 border-b border-orange-50">
+    <div className={`min-h-0 min-w-0 max-w-full lg:w-2/5 md:w-[350px] bg-slate-50 flex flex-col shrink-0 ${activeTab === "summary" ? "flex flex-1" : "hidden md:flex"}`}>
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-6 space-y-6 pb-24">
+        <div className="min-w-0 bg-white rounded-xl shadow-sm border border-orange-100 p-3 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-2 border-b border-orange-50">
             <h3 className="text-sm font-bold text-orange-800 uppercase tracking-wider flex items-center gap-2">
               <Sparkles className="w-4 h-4" /> AI Tóm tắt
             </h3>
@@ -165,11 +165,11 @@ export default function SummaryPanel({
             >
               {readerSummary.startsWith("<") ? (
                 <div
-                  className="text-sm text-slate-700 leading-relaxed text-justify"
+                  className="overflow-x-auto text-sm text-slate-700 leading-relaxed [overflow-wrap:anywhere] [&_img]:max-w-full"
                   dangerouslySetInnerHTML={{ __html: formatHtmlSummary(sanitizeHtml(readerSummary)) }}
                 />
               ) : (
-                <div className="text-sm text-slate-700 leading-relaxed text-justify">
+                <div className="text-sm text-slate-700 leading-relaxed [overflow-wrap:anywhere]">
                   <ReactMarkdown components={MarkdownComponents} remarkPlugins={[remarkGfm]}>{readerSummary}</ReactMarkdown>
                 </div>
               )}

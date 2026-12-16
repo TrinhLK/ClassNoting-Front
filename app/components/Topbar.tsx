@@ -79,11 +79,11 @@ export default function Topbar({ onOpenMobileMenu }: TopbarProps) {
               <span key={item.href} className="flex items-center gap-1 min-w-0">
                 <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
                 {isLast ? (
-                  <span className="text-slate-800 font-semibold truncate max-w-[200px]">
+                  <span className="text-slate-800 font-semibold truncate max-w-[100px] sm:max-w-[200px]">
                     {item.label}
                   </span>
                 ) : (
-                  <Link href={item.href} className="hover:text-slate-700 truncate max-w-[200px]">
+                  <Link href={item.href} className="hover:text-slate-700 truncate max-w-[100px] sm:max-w-[200px]">
                     {item.label}
                   </Link>
                 )}

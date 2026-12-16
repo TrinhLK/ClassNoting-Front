@@ -346,7 +346,7 @@ export default function EditorState({
   const handleSave = useCallback(async () => {
     setIsSaving(true);
     try {
-      let finalMeeting = {
+      let finalMeeting: Meeting = {
         ...initialData,
         segments: segments,
         speakers: speakers, // Lưu cả danh sách người nói
@@ -371,12 +371,11 @@ export default function EditorState({
         finalMeeting = {
           ...finalMeeting,
           audioUrl: cloudUrl,
+          recordingDraftId: initialData.id,
+          recordingSavedAt: Date.now(),
           status: MEETING_STATUS.COMPLETED,
           jobId: undefined // Clear job id nếu có
         };
-
-        // D. Xóa Local Draft
-        await import("../lib/indexedDB").then(mod => mod.deleteDraft(initialData.id));
       }
 
       await saveMeeting(finalMeeting);

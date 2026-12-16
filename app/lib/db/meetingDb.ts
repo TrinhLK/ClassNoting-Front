@@ -28,6 +28,8 @@ export interface TaskItem {
 
 export interface Meeting {
   extensionSessionId?: string;
+  recordingDraftId?: string;
+  recordingSavedAt?: number;
   attendanceObservations?: import("../attendance").AttendanceObservation[];
   contentPaged?: boolean;
   summaryNeedsReview?: boolean;

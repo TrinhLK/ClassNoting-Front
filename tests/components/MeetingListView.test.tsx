@@ -60,14 +60,6 @@ vi.mock("@/app/components/Dashboard/MeetingCard", () => ({
   ),
 }));
 
-vi.mock("@/app/components/ui/BulkActionBar", () => ({
-  default: ({ onClear }: { onClear: () => void }) => (
-    <div data-testid="bulk-action-bar">
-      <button onClick={onClear}>Bỏ chọn</button>
-    </div>
-  ),
-}));
-
 vi.mock("@/app/components/ui/EmptyState", () => ({
   default: ({ title, action }: { title: string; action?: ReactNode }) => (
     <div data-testid="empty-state">
@@ -276,7 +268,9 @@ describe("MeetingListView", () => {
 
     expect(screen.getByTestId("meeting-list-filter")).toBeInTheDocument();
     expect(screen.getByText("Không có kết quả phù hợp")).toBeInTheDocument();
-    expect(screen.getByTestId("bulk-action-bar")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Xóa 1 cuộc họp đã chọn" })).toBeInTheDocument();
+    expect(onClearSelection).toHaveBeenCalledOnce();
+    onClearSelection.mockClear();
 
     await user.click(screen.getByRole("button", { name: "Bỏ chọn" }));
 
@@ -289,7 +283,7 @@ describe("MeetingListView", () => {
       selectedIds: [],
     });
 
-    expect(screen.queryByTestId("bulk-action-bar")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Bỏ chọn" })).not.toBeInTheDocument();
   });
 
   it("sort deterministic khi các meeting có cùng createdAt (fix #3)", () => {

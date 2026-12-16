@@ -36,10 +36,11 @@ export async function POST(req: Request) {
   try { body = await req.json(); } catch {
     return NextResponse.json({ error: "Dữ liệu bản ghi không hợp lệ." }, { status: 400 });
   }
-  const { sessionId, title, createdAt, duration, audioUrl, segments, speakers, summary, objectives, language } = body ?? {};
+  const { sessionId, title, createdAt, duration, audioUrl, segments, speakers, summary, objectives, language, recordingDraftId } = body ?? {};
   if (typeof sessionId !== "string" || !/^[\w-]{1,160}$/.test(sessionId)
     || typeof title !== "string" || !Number.isFinite(createdAt) || !Number.isFinite(duration) || duration < 0
     || typeof audioUrl !== "string" || !ownsAudioUrl(audioUrl, auth.uid)
+    || (recordingDraftId !== undefined && (typeof recordingDraftId !== "string" || !/^[\w-]{1,160}$/.test(recordingDraftId)))
     || !Array.isArray(segments) || segments.some(s => !s || typeof s.id !== "string" || typeof s.text !== "string"
       || typeof s.speakerId !== "string" || !Number.isFinite(s.start) || !Number.isFinite(s.end))
     || !Array.isArray(speakers) || speakers.some(s => !s || typeof s.id !== "string" || typeof s.name !== "string")) {
@@ -49,6 +50,7 @@ export async function POST(req: Request) {
   if (!session || session.ownerUid !== auth.uid) return NextResponse.json({ error: "Không tìm thấy phiên Meet." }, { status: 404 });
   const recording: WebRecording = {
     title, createdAt, duration, audioUrl, segments, speakers,
+    ...(recordingDraftId ? { recordingDraftId } : {}),
     ...(typeof summary === "string" ? { summary } : {}),
     ...(typeof objectives === "string" ? { objectives } : {}),
     ...(language === "vi" || language === "en" ? { language } : {}),

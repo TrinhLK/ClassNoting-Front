@@ -8,6 +8,7 @@ const AUDIO_STORE = "draft_audio";
 export interface DraftMeta extends Omit<Meeting, "status"> {
     status: "draft";
     lastModified: number;
+    cleanup?: { meetingId: string; expiresAt: number };
 }
 
 interface AudioChunkData {
@@ -83,7 +84,7 @@ export const appendAudioChunks = async (draftId: string, chunks: Blob[]): Promis
     });
 };
 
-export const getAllDraftsMeta = async (userId: string): Promise<Meeting[]> => {
+export const getAllDraftsMeta = async (userId: string): Promise<DraftMeta[]> => {
     const db = await openDB();
     return new Promise((resolve, reject) => {
         const tx = db.transaction(META_STORE, "readonly");
@@ -93,7 +94,7 @@ export const getAllDraftsMeta = async (userId: string): Promise<Meeting[]> => {
         request.onsuccess = () => {
             const allDrafts = request.result as DraftMeta[];
             const userDrafts = allDrafts.filter(d => d.userId === userId);
-            resolve(userDrafts as unknown as Meeting[]);
+            resolve(userDrafts);
         };
         request.onerror = () => reject(request.error);
     });
@@ -140,28 +141,55 @@ export const getDraftFull = async (draftId: string): Promise<{ meta: Meeting, au
     }
 };
 
-export const deleteDraft = async (draftId: string): Promise<void> => {
+export async function scheduleDraftCleanup(draft: DraftMeta, meetingId: string, expiresAt: number) {
+    const db = await openDB();
+    return new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(META_STORE, "readwrite");
+        const store = tx.objectStore(META_STORE);
+        const request = store.get(draft.id);
+        request.onsuccess = () => {
+            const current: DraftMeta | undefined = request.result;
+            if (!current || current.userId !== draft.userId || current.lastModified !== draft.lastModified) return;
+            if (current.cleanup?.meetingId === meetingId) return;
+            store.put({ ...current, cleanup: { meetingId, expiresAt } });
+        };
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onabort = () => { db.close(); reject(tx.error); };
+    });
+}
+
+export const deleteDraft = async (draftId: string, expected?: DraftMeta): Promise<boolean> => {
     const db = await openDB();
     return new Promise((resolve, reject) => {
         const tx = db.transaction([META_STORE, AUDIO_STORE], "readwrite");
 
-        // 1. Delete Meta
-        tx.objectStore(META_STORE).delete(draftId);
+        const metaStore = tx.objectStore(META_STORE);
+        let deleted = false;
 
-        // 2. Delete Audio Chunks
-        const audioStore = tx.objectStore(AUDIO_STORE);
-        const index = audioStore.index("draftId");
-        const request = index.openKeyCursor(IDBKeyRange.only(draftId));
-
-        request.onsuccess = (event) => {
-            const cursor = (event.target as IDBRequest).result;
-            if (cursor) {
+        function remove() {
+            deleted = true;
+            metaStore.delete(draftId);
+            const audioStore = tx.objectStore(AUDIO_STORE);
+            const request = audioStore.index("draftId").openKeyCursor(IDBKeyRange.only(draftId));
+            request.onsuccess = () => {
+                const cursor = request.result;
+                if (!cursor) return;
                 audioStore.delete(cursor.primaryKey);
                 cursor.continue();
-            }
-        };
+            };
+        }
 
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
+        if (expected) {
+            const request = metaStore.get(draftId);
+            request.onsuccess = () => {
+                const current: DraftMeta | undefined = request.result;
+                if (!current || (current.userId === expected.userId && current.lastModified === expected.lastModified)) remove();
+            };
+        } else {
+            remove();
+        }
+
+        tx.oncomplete = () => { db.close(); resolve(deleted); };
+        tx.onabort = () => { db.close(); reject(tx.error); };
     });
 };

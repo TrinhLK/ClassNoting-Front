@@ -14,13 +14,14 @@ interface PageHeaderProps {
   variant?: "default" | "compact";
   sticky?: boolean;
   className?: string;
+  titleClassName?: string;
   id?: string;
   children?: ReactNode;
 }
 
 export default function PageHeader({
   title, subtitle, icon, backHref, onBack, actions,
-  variant = "default", sticky = false, className, id, children
+  variant = "default", sticky = false, className, titleClassName, id, children
 }: PageHeaderProps) {
   return (
     <header id={id} className={cn(
@@ -53,7 +54,8 @@ export default function PageHeader({
           {children || (
             <>
               <h1 className={cn(
-                "font-bold text-slate-800 truncate",
+                "font-bold text-slate-800",
+                titleClassName ?? "truncate",
                 variant === "compact" ? "text-base md:text-lg" : "text-lg md:text-2xl"
               )}>
                 {title}

@@ -1,5 +1,6 @@
 "use client";
 import { useState, useMemo, useCallback } from "react";
+import type { DraftBackup } from "@/app/hooks/useDashboardMeetings";
 import type { Meeting } from "@/app/lib/db";
 import { Calendar, Search, Trash2 } from "lucide-react";
 import MeetingCard from "./MeetingCard";
@@ -11,6 +12,8 @@ type DashboardTab = "all" | "trash";
 
 interface MeetingListViewProps {
   meetings: Meeting[];
+  backups?: DraftBackup[];
+  onRemoveBackup?: (backup: DraftBackup) => Promise<void>;
   currentTab: DashboardTab;
   selectedIds: string[];
   loading: boolean;
@@ -36,7 +39,7 @@ interface MeetingListViewProps {
 }
 
 export default function MeetingListView({
-  meetings, currentTab, selectedIds, loading, loadingMore, isFinalizing, hasMore, onLoadMore,
+  meetings, backups, onRemoveBackup, currentTab, selectedIds, loading, loadingMore, isFinalizing, hasMore, onLoadMore,
   onToggleSelect, onOpenMeeting, onReprocess, onFinalizeDraft,
   onMoveToTrash, onRestore, onDeleteForever, onRename,
   onMoveSelectedToTrash, onDeleteSelected, onEmptyTrash, onClearSelection,
@@ -79,6 +82,16 @@ export default function MeetingListView({
     return result;
   }, [meetings, currentTab, search, sortBy, statusFilter]);
 
+  const backupsByMeeting = useMemo(() => {
+    const byMeeting = new Map<string, DraftBackup[]>();
+    for (const backup of backups ?? []) {
+      const group = byMeeting.get(backup.meetingId) ?? [];
+      group.push(backup);
+      byMeeting.set(backup.meetingId, group);
+    }
+    return byMeeting;
+  }, [backups]);
+
   const resetFilters = useCallback(() => {
     setSearch("");
     setStatusFilter("all");
@@ -119,18 +132,19 @@ export default function MeetingListView({
         />
       )}
 
-      {filteredMeetings.length > 0 && (
+      {(filteredMeetings.length > 0 || selectedIds.length > 0) && (
         <div className="flex flex-wrap items-center gap-3 mb-3 text-sm">
           <label className="flex items-center gap-2">
             <input type="checkbox" aria-label="Chọn tất cả cuộc họp đang hiển thị"
-              checked={filteredMeetings.every(m => selectedIds.includes(m.id))}
+              checked={filteredMeetings.length > 0 && filteredMeetings.every(m => selectedIds.includes(m.id))}
+              disabled={!filteredMeetings.length}
               ref={el => { if (el) el.indeterminate = filteredMeetings.some(m => selectedIds.includes(m.id)) && !filteredMeetings.every(m => selectedIds.includes(m.id)); }}
               onChange={e => {
                 filteredMeetings.forEach(m => { if (selectedIds.includes(m.id) !== e.target.checked) onToggleSelect(m.id); });
               }} />
             Chọn tất cả kết quả
           </label>
-          <span>Đã chọn {selectedIds.length}</span>
+          {selectedIds.length > 0 && <span>Đã chọn {selectedIds.length}</span>}
           {selectedIds.length > 0 && <>
             <button onClick={onClearSelection} className="text-slate-600">Bỏ chọn</button>
             <button onClick={currentTab === "all" ? onMoveSelectedToTrash : onDeleteSelected} className="text-red-600 border border-red-200 rounded-lg px-3 py-2 ml-auto">
@@ -153,7 +167,7 @@ export default function MeetingListView({
             title="Chưa có cuộc họp nào"
             description="Tải lên file audio hoặc ghi âm trực tiếp để bắt đầu."
             action={
-              <div className="flex gap-3">
+              <div className="flex flex-wrap justify-center gap-2">
                 {onNavigateToUpload && (
                   <Button variant="primary" onClick={onNavigateToUpload}>Tải file lên</Button>
                 )}
@@ -184,6 +198,8 @@ export default function MeetingListView({
             <MeetingCard
               key={m.id}
               meeting={m}
+              backups={backupsByMeeting.get(m.id)}
+              onRemoveBackup={onRemoveBackup}
               currentTab={currentTab}
               isSelected={selectedIds.includes(m.id)}
               isFinalizing={isFinalizing === m.id}
