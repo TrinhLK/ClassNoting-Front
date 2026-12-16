@@ -197,7 +197,7 @@ export type SharedMeeting = Meeting & {
 
 export const getMeetingByShareId = async (shareId: string, initial = false): Promise<SharedMeeting | undefined> => {
   try {
-    const response = await fetch(`/api/share/${encodeURIComponent(shareId)}${initial ? "?view=initial" : ""}`, { cache: "no-store" });
+    const response = await fetch(`/api/share/${encodeURIComponent(shareId)}${initial ? "?view=initial" : ""}`, initial ? undefined : { cache: "no-store" });
     if (response.status === 404) return undefined;
     if (!response.ok) throw new Error("Không thể tải cuộc họp được chia sẻ");
     return await response.json() as SharedMeeting;
