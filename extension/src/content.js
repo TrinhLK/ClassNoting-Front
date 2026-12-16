@@ -12,7 +12,7 @@
 
   // Đồng bộ với manifest.json — hiện trong ô chẩn đoán để biết tab đang
   // chạy content bản nào (tránh cãi nhau chuyện reload chưa).
-  const CODE_VERSION = "0.5.1";
+  const CODE_VERSION = "0.6.0";
 
   const shared = globalThis.ClassNotingShared;
   const platforms = globalThis.ClassNotingPlatforms;
@@ -73,10 +73,11 @@
     });
     // Gửi kèm sessionId để background nhận diện phiên ngay cả khi map RAM
     // mất entry sau service worker restart (trước đây rớt im lặng ở tabs.has).
-    sendingEvents = chrome.runtime.sendMessage({ type: "CN_EVENTS", events, sessionId })
+    const batchSession = sessionId;
+    sendingEvents = chrome.runtime.sendMessage({ type: "CN_EVENTS", events, sessionId: batchSession })
       .catch(() => null)
       .then((result) => {
-        if (!result?.ok) eventQueue.unshift(...batch);
+        if (!result?.ok && sessionId === batchSession) eventQueue.unshift(...batch);
         return Boolean(result?.ok);
       })
       .finally(() => { sendingEvents = null; });
@@ -244,6 +245,7 @@
 
   function activateSession(id) {
     if (!id || (sessionId === id && running)) return;
+    if (sessionId && sessionId !== id) eventQueue = [];
     sessionId = id;
     running = true;
     seenChat.clear();

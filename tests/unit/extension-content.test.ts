@@ -9,7 +9,7 @@ afterEach(() => {
   delete (globalThis as Record<string, unknown>).__classNotingCollectorLoaded;
 });
 
-it('starts collecting when a session arrives, survives restart, and uses durable message IDs', () => {
+it('starts collecting when a session arrives, survives restart, and uses durable message IDs', async () => {
   vi.useFakeTimers();
   const messages: any[] = [];
   const listeners: any[] = [];
@@ -18,7 +18,11 @@ it('starts collecting when a session arrives, survives restart, and uses durable
   block.setAttribute('data-message-id', 'spaces/test/messages/123');
   root.append(block);
   vi.stubGlobal('chrome', { runtime: {
-    sendMessage: (msg: any, cb: any) => { messages.push(msg); cb?.({}); },
+    sendMessage: (msg: any, cb: any) => {
+      messages.push(msg);
+      if (cb) cb({});
+      else return Promise.resolve({ ok: true });
+    },
     onMessage: { addListener: (fn: any) => listeners.push(fn) },
   } });
   vi.stubGlobal('ClassNotingShared', { detectProvider: () => 'meet' });
@@ -31,11 +35,11 @@ it('starts collecting when a session arrives, survives restart, and uses durable
   (0, eval)(source);
   (0, eval)(source); // declarative and recovery injection must not double-send
   expect(listeners).toHaveLength(1);
-  vi.advanceTimersByTime(6000);
+  await vi.advanceTimersByTimeAsync(6000);
   expect(messages.filter(m => m.type === 'CN_EVENTS')).toEqual([]);
   const dispatch = (msg: any) => listeners[0](msg, {}, () => {});
   dispatch({ type: 'CN_SESSION', sessionId: 's1', ownerDisplayName: 'An' });
-  vi.advanceTimersByTime(6000);
+  await vi.advanceTimersByTimeAsync(6000);
   const batches = messages.filter(m => m.type === 'CN_EVENTS');
   expect(batches).toHaveLength(2);
   const observations = batches.flatMap(m => m.events).filter(e => e.kind === "attendance").flatMap(e => e.observations);
@@ -46,9 +50,9 @@ it('starts collecting when a session arrives, survives restart, and uses durable
     {kind: 'participants', participants: [{id: 'p1', name: 'An'}]},
     {kind: 'chat', messages: [expect.objectContaining({id: 'meet_spaces/test/messages/123', sender: 'An', text: 'Chào'})]},
   ]));
-  dispatch({ type: 'CN_STOP' });
+  await expect(new Promise((resolve) => listeners[0]({ type: 'CN_STOP' }, {}, resolve))).resolves.toEqual({ ok: true });
   dispatch({ type: 'CN_SESSION', sessionId: 's2', ownerDisplayName: 'An' });
-  vi.advanceTimersByTime(2000);
+  await vi.advanceTimersByTimeAsync(2000);
   expect(messages.filter(m => m.type === 'CN_EVENTS' && m.sessionId === 's2')).toHaveLength(1);
 });
 
@@ -75,12 +79,19 @@ it('allows collector recovery when Meet /new becomes a room without a document r
   expect(listeners).toHaveLength(1);
 });
 
-it('keeps own chat with the Meet account while captions are off and the web account differs', () => {
+it('keeps own chat with the Meet account while captions are off and the web account differs', async () => {
   vi.useFakeTimers();
   const messages: any[] = [], listeners: any[] = [];
   const root = document.createElement('div');
   const block = document.createElement('div'); block.setAttribute('data-message-id','own-message'); root.append(block);
-  vi.stubGlobal('chrome',{runtime:{sendMessage:(msg:any,cb:any)=>{messages.push(msg);cb?.({});},onMessage:{addListener:(fn:any)=>listeners.push(fn)}}});
+  vi.stubGlobal('chrome', { runtime: {
+    sendMessage: (msg: any, cb: any) => {
+      messages.push(msg);
+      if (cb) cb({});
+      else return Promise.resolve({ ok: true });
+    },
+    onMessage: { addListener: (fn: any) => listeners.push(fn) },
+  } });
   vi.stubGlobal('ClassNotingShared',{detectProvider:()=> 'meet'});
   vi.stubGlobal('ClassNotingPlatforms',{meet:{
     chatRoot:()=>root, captionRoot:()=>null, findChatBlocks:()=>[block],
@@ -91,7 +102,7 @@ it('keeps own chat with the Meet account while captions are off and the web acco
   }});
   (0,eval)(source);
   listeners[0]({type:'CN_SESSION',sessionId:'self-chat',ownerDisplayName:'Different web account'}, {}, ()=>{});
-  vi.advanceTimersByTime(6000);
+  await vi.advanceTimersByTimeAsync(6000);
   const chat=messages.flatMap(m=>m.events||[]).flatMap(e=>e.messages||[]);
   expect(chat).toEqual([expect.objectContaining({sender:'Meet account',text:'Tin của chính tôi'})]);
 });
