@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import MeetActivityPanel from "@/app/components/Live/MeetActivityPanel";
 import AttendancePanel from "@/app/components/Meeting/AttendancePanel";
+import { summarizeParticipants } from "@/app/lib/reports/participant-report";
 import { mockMeeting } from "@/tests/helpers/fixtures";
 
 const user = vi.hoisted(() => ({ uid: "owner", getIdToken: async () => "token" }));
@@ -40,7 +41,8 @@ it("shows the observed HH:mm:ss per person, excluding gaps and leaving old data 
   const observations = [0, 5000, 25_000, 30_000].map(at => ({
     id: `obs-${at}`, at: 1_700_000_000_000 + at, participants: [an], complete: true,
   }));
-  render(<AttendancePanel meeting={mockMeeting({ participants: [an, binh], attendanceObservations: observations })} />);
+  const meeting = mockMeeting({ participants: [an, binh], attendanceObservations: observations });
+  render(<AttendancePanel rows={summarizeParticipants(meeting)} totalComments={0} />);
   const rows = screen.getAllByRole("row");
   expect(within(rows[1]).getByText("00:00:10")).toBeInTheDocument();
   expect(within(rows[2]).getByText("Không có dữ liệu")).toBeInTheDocument();
