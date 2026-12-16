@@ -1,6 +1,7 @@
 import type { Timestamp } from "firebase-admin/firestore";
 import { getAdminDb } from "./firebase-admin";
 import type { Meeting } from "./db";
+import { buildSharePreview, type SharePreviewRow } from "./share-preview";
 
 type ContentPage = Partial<Pick<Meeting, "segments" | "chatMessages" | "attendanceObservations" | "participants">>;
 type ContentIndex = {
@@ -8,7 +9,11 @@ type ContentIndex = {
   chat: number[];
   chatCount: number;
 };
-export type PagedMeeting = Meeting & { contentGeneration?: string; contentIndex?: ContentIndex };
+export type PagedMeeting = Meeting & {
+  contentGeneration?: string;
+  contentIndex?: ContentIndex;
+  sharePreview?: { generation: string; rows: SharePreviewRow[] };
+};
 
 export function indexMeetingContent(pages: (ContentPage & { index: number })[]): ContentIndex {
   const transcript: ContentIndex["transcript"] = [];
@@ -66,7 +71,7 @@ export async function saveMeetingContent(meeting: Meeting, expectedVersion?: Tim
     await batch.commit();
   }
   // Publish the generation only after all pages exist. Old pages remain recoverable.
-  await persist({ ...clean, participants: (clean.participants || []).slice(-200), attendanceObservations: [], segments: clean.segments.slice(-20), chatMessages: (clean.chatMessages || []).slice(-20), contentPaged: true, contentGeneration: generation, contentIndex: indexMeetingContent(pages.map((page, index) => ({ ...page, index }))) });
+  await persist({ ...clean, participants: (clean.participants || []).slice(-200), attendanceObservations: [], segments: clean.segments.slice(-20), chatMessages: (clean.chatMessages || []).slice(-20), contentPaged: true, contentGeneration: generation, contentIndex: indexMeetingContent(pages.map((page, index) => ({ ...page, index }))), sharePreview: { generation, rows: buildSharePreview(clean.segments) } });
 }
 
 export async function loadMeetingContent<T extends Meeting>(meeting: T): Promise<T> {

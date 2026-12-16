@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { getMinuteBalance } from "@/app/lib/minute-account";
-import { getAdminDb } from "@/app/lib/firebase-admin";
+import { canViewSharedMeeting, findSharedMeeting } from "@/app/lib/shared-meeting-access";
 import { loadMeetingChatContent, loadMeetingContent, loadTranscriptWindow, type PagedMeeting } from "@/app/lib/meeting-content";
 import { loadLinkedMeetingChat, loadMeetingActivity } from "@/app/lib/meeting-activity";
 import { summarizeParticipants } from "@/app/lib/reports/participant-report";
@@ -16,23 +15,20 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
     const params = new URL(req.url).searchParams;
     const view = params.get("view");
     if (view && !["initial", "transcript", "chat", "participants"].includes(view)) return json({ error: "Invalid view" }, 400);
-    const snapshot = await getAdminDb().collection("meetings").where("shareToken", "==", token).limit(1).get();
-    const doc = snapshot.docs[0];
-    const data = doc?.data() as PagedMeeting | undefined;
-    if (!data || data.isDeleted) return json({ error: "Not found" }, 404);
-    const meeting = { ...data, id: doc.id };
+    const meeting = await findSharedMeeting(token);
+    if (!meeting) return json({ error: "Not found" }, 404);
     const pageCount = Math.max(1, Math.ceil(meeting.duration / SHARED_TRANSCRIPT_WINDOW) || 1);
 
     const page = Number(params.get("page"));
     if (view === "transcript" && (!Number.isSafeInteger(page) || page < 0 || page >= pageCount)) {
       return json({ error: "Invalid page" }, 400);
     }
-    const balance = getMinuteBalance(meeting.userId);
+    const access = canViewSharedMeeting(meeting.userId);
     if (view === "initial") {
-      const [{ canUsePremium }, includeAttendance, segments] = await Promise.all([
-        balance, readShareAttendance(meeting.id, token), loadTranscriptWindow(meeting, 0, SHARED_TRANSCRIPT_WINDOW),
+      const [allowed, includeAttendance, segments] = await Promise.all([
+        access, readShareAttendance(meeting.id, token), loadTranscriptWindow(meeting, 0, SHARED_TRANSCRIPT_WINDOW),
       ]);
-      if (!canUsePremium) return json({ error: "Not found" }, 404);
+      if (!allowed) return json({ error: "Not found" }, 404);
       const chatCount = meeting.contentIndex?.chatCount ?? meeting.chatMessages?.length ?? 0;
       return json({
         ...publicMeeting(meeting),
@@ -46,14 +42,14 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
     }
     if (view === "transcript") {
       const start = page * SHARED_TRANSCRIPT_WINDOW;
-      const [{ canUsePremium }, segments] = await Promise.all([
-        balance, loadTranscriptWindow(meeting, start, start + SHARED_TRANSCRIPT_WINDOW),
+      const [allowed, segments] = await Promise.all([
+        access, loadTranscriptWindow(meeting, start, start + SHARED_TRANSCRIPT_WINDOW),
       ]);
-      return canUsePremium ? json({ segments }) : json({ error: "Not found" }, 404);
+      return allowed ? json({ segments }) : json({ error: "Not found" }, 404);
     }
 
-    const [{ canUsePremium }, includeAttendance] = await Promise.all([balance, readShareAttendance(meeting.id, token)]);
-    if (!canUsePremium) return json({ error: "Not found" }, 404);
+    const [allowed, includeAttendance] = await Promise.all([access, readShareAttendance(meeting.id, token)]);
+    if (!allowed) return json({ error: "Not found" }, 404);
     if (view === "chat") {
       const stored = await loadMeetingChatContent(meeting);
       const chatMessages = includeAttendance ? await loadLinkedMeetingChat(meeting, stored) : stored;

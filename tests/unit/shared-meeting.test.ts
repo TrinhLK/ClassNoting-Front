@@ -9,6 +9,7 @@ vi.mock("@/app/lib/share-attendance", () => ({ readShareAttendance: readAttendan
 vi.mock("@/app/lib/meeting-activity", () => ({ loadMeetingActivity: loadActivity }));
 import { GET } from "@/app/api/share/[token]/route";
 import { completeSpeakers } from "@/app/lib/speakers";
+import { buildSharePreview } from "@/app/lib/share-preview";
 import { mockMeeting, mockSegment } from "@/tests/helpers/fixtures";
 const request = () => GET(new Request("http://localhost/api/share/token"), { params: Promise.resolve({ token: "token" }) });
 beforeEach(() => {
@@ -63,6 +64,24 @@ describe("public share", () => {
     expect((await request()).status).toBe(404);
     expect(load).not.toHaveBeenCalled();
   });
+  it("rejects an existing link when the owner loses premium access", async () => {
+    get.mockResolvedValue({ docs: [{ id: "m1", data: () => mockMeeting({ userId: "owner" }) }] });
+    balance.mockResolvedValue({ canUsePremium: false });
+    expect((await request()).status).toBe(404);
+    expect(load).not.toHaveBeenCalled();
+  });
+});
+it("keeps only compact transcript rows from the first minute", () => {
+  const segments = [
+    mockSegment({ id: "outside", start: 60 }),
+    mockSegment({ id: "second", start: 59, text: "m".repeat(900), participantId: "private" }),
+    mockSegment({ id: "first", start: 0, text: "Mở đầu" }),
+    mockSegment({ id: "blank", start: 5, text: " " }),
+  ];
+  expect(buildSharePreview(segments)).toEqual([
+    { id: "first", start: 0, text: "Mở đầu", speakerId: segments[2].speakerId },
+    { id: "second", start: 59, text: "m".repeat(600), speakerId: segments[1].speakerId },
+  ]);
 });
 it("makes missing speaker IDs editable without assigning another person's name", () => {
   const segments = [mockSegment({ speakerId: "SPEAKER_-1" }), mockSegment({ speakerId: "SPEAKER_-1" })];

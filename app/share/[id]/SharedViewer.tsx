@@ -1,11 +1,11 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { getMeetingByShareId, type SharedMeeting } from "../../lib/db";
 import { useSharedPlayback } from "../../hooks/useSharedPlayback";
 import MeetingDetailState from "../../components/MeetingDetailState";
 import { Loader2, Link } from "lucide-react";
 
-export default function SharedViewer({ token }: { token: string }) {
+export default function SharedViewer({ token, preview }: { token: string; preview: ReactNode }) {
   const [result, setResult] = useState<SharedMeeting | null>();
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -32,7 +32,7 @@ export default function SharedViewer({ token }: { token: string }) {
   }
 
   if (!result) {
-    return (
+    return preview ?? (
       <div role="status" className="flex h-dvh items-center justify-center gap-2 bg-slate-50 text-sm text-slate-600">
         <Loader2 className="size-5 animate-spin text-indigo-600" /> Đang mở cuộc họp…
       </div>

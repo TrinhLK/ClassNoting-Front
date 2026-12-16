@@ -21,7 +21,8 @@
     "deploy:vinext": "vinext-cloudflare deploy --config dist/server/wrangler.json",
     "typecheck:cloudflare": "tsc --noEmit -p tsconfig.worker.json",
     "build:cloudflare": "NEXT_PUBLIC_APP_URL=https://noting.io.vn NEXT_PUBLIC_BASE_URL=https://noting.io.vn vite build",
-    "deploy:cloudflare": "wrangler deploy --config dist/server/wrangler.json"
+    "deploy:cloudflare": "wrangler deploy --config dist/server/wrangler.json && npm run deploy:share",
+    "deploy:share": "node scripts/prepare-share-worker.mjs && wrangler deploy --config dist/server/wrangler.share.json"
   },
   "dependencies": {
     "@breezystack/lamejs": "1.2.7",
