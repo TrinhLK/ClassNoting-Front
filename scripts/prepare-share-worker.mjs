@@ -11,8 +11,13 @@ config.name = "ez-noting-share";
 config.topLevelName = config.name;
 config.workers_dev = false;
 config.preview_urls = false;
-config.routes = ["/share/*", "/api/share/*"].map(path => ({
-  pattern: `noting.io.vn${path}`,
-  zone_name: "noting.io.vn",
-}));
+// Provision the two routes once in the Cloudflare dashboard, or generate a
+// config for provisioning with a credential that can manage zone routes.
+// Routine code deploys keep existing routes and only need script permissions.
+if (process.argv.includes("--publish-routes")) {
+  config.routes = ["/share/*", "/api/share/*"].map(path => ({
+    pattern: `noting.io.vn${path}`,
+    zone_name: "noting.io.vn",
+  }));
+}
 await writeFile(target, JSON.stringify(config));
