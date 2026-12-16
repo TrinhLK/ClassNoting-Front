@@ -9,6 +9,7 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
   let currentTabId = null;
   let serverList = [];
   let timerHandle = null;
+  let actionMessageUntil = 0;
 
   function refresh() {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
@@ -42,7 +43,7 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
     }
     box.style.display = "block";
     const srv = serverList.find((s) => s.sessionId === mine.sessionId);
-    $("liveTitle").textContent = (srv && srv.title) || "Đang ghi...";
+    $("liveTitle").textContent = srv?.title || "Cuộc họp Google Meet";
     const diag = $("speakerDiag");
     if (diag) {
       const rosterCount = Number.isFinite(mine.rosterCount)
@@ -55,12 +56,7 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
         return `${source}: ${model}; ${value.autoLanguage ? `tự nhận diện Việt/Anh${value.language ? (value.language === "en" ? " · đang dùng tiếng Anh" : " · đang dùng tiếng Việt") : ""}` : "chưa có tự nhận diện ngôn ngữ"}; ${pauses}; ${value.diarization ? "diarization bật" : "diarization tắt"} (protocol ${value.protocol || "?"})`;
       });
       const active = mine.activeSpeaker ? `; active speaker: ${mine.activeSpeaker}` : "; chưa bắt được active speaker";
-      const mic = mine.audioState?.micCapture === "enabled"
-        ? "mic cục bộ đang thu vì Meet mic bật"
-        : mine.micMuted === true ? "Meet mic tắt; mic cục bộ bị khóa"
-          : mine.micMuted === false ? "Meet mic bật; mic cục bộ không hoạt động"
-            : "Meet mic chưa xác định; mic cục bộ bị khóa";
-      diag.textContent = `Định danh: ${statuses.join(" · ") || "chưa nhận trạng thái từ ASR"}. Meet roster: ${rosterCount} người${active}. ${mic}.`;
+      diag.textContent = `Định danh: ${statuses.join(" · ") || "chưa nhận trạng thái từ ASR"}. Meet roster: ${rosterCount} người${active}.`;
       diag.style.color = statuses.some(s => s.includes("diarization tắt")) || rosterCount === 0 ? "#b45309" : "#475569";
       diag.style.display = "block";
     }
@@ -98,10 +94,15 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
       $("loginBtn").style.display = "block";
     }
     const live = st.liveTabs || [];
-    const mine = currentTabId != null ? live.find((t) => t.tabId === currentTabId) : null;
+    const mine = currentTabId != null ? live.find((t) => t.tabId === currentTabId || t.recorderTabId === currentTabId) : null;
     const liveEl = $("liveState");
+    const audioState = mine?.audioState;
+    const preparingAudio = audioState?.state === "starting" && Date.now() - audioState.at < 45000;
+    const recording = audioState?.state === "web_recording";
+    const canStartAudio = mine?.recorderTabId !== currentTabId && !preparingAudio && !recording && !mine?.captureRequested;
     if (mine) {
-      liveEl.textContent = "Đang ghi cuộc họp";
+      liveEl.textContent = recording ? "Đang ghi âm cuộc họp"
+        : mine.captureRequested ? "Phiên ghi âm đang chờ lưu" : "Phiên Google Meet";
       $("statusDot").classList.add("live");
     } else if (live.length > 0) {
       liveEl.textContent = "Đang ghi ở tab khác";
@@ -110,14 +111,14 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
       liveEl.textContent = "Sẵn sàng ghi";
       $("statusDot").classList.remove("live");
     }
-    // Tab hiện tại đang ghi → chỉ hiện nút Kết thúc; chưa ghi → chỉ hiện Bắt đầu.
     fillLiveCard(mine);
     $("idleSummary").style.display = mine ? "none" : "block";
     $("liveCard").style.display = "none";
-    $("startBtn").style.display = mine ? "none" : "block";
+    $("startBtn").style.display = canStartAudio ? "block" : "none";
     $("endBtn").style.display = mine ? "block" : "none";
-    $("startBtn").style.flex = mine ? "" : "1";
-    $("endBtn").style.flex = mine ? "1" : "";
+    $("startBtn").style.flex = "1";
+    $("endBtn").style.flex = "1";
+    if ($("endBtn").disabled || $("startBtn").disabled || Date.now() < actionMessageUntil) return;
     if (mine && mine.unhealthy) {
       showActionMsg("Không đọc được dữ liệu phòng họp — thử mở panel People/Chat trong Meet.", true);
     }
@@ -126,12 +127,12 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
     if (mine) {
       const a = mine.audioState;
       if (!a) {
-        showActionMsg("Audio: chưa bắt đầu thu (mở tab Meet có tiếng rồi bấm Bắt đầu lại).", true);
+        showActionMsg("Bấm Bắt đầu tab này để ghi âm.", false);
       } else {
         const AUDIO_MSGS = {
-          starting: "Audio: đang xin quyền thu âm tab...",
+          starting: preparingAudio ? "Đang mở trang ghi âm…" : "Chưa nhận được âm thanh. Bấm Bắt đầu tab này để thử lại.",
           capturing: "Audio: đã thu được tiếng tab.",
-          web_recording: "Ghi âm và STT tại EzNoting. Bấm Bắt đầu trên web, chọn tab họp và chia sẻ âm thanh.",
+          web_recording: "Đang ghi âm tab Meet và nhận dạng lời nói trên EzNoting.",
           ws_connecting: "Audio: đang nối server ASR...",
           ws_open: "Audio: đã nối ASR, chờ câu nói đầu tiên...",
           transcribing: null, // hiện số câu bên dưới
@@ -142,7 +143,7 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
           capture_failed: `Audio LỖI: không lấy được audio tab (${a.detail || ""}). ${
             /active stream/i.test(a.detail || "")
               ? "Tab đang bị 1 phiên thu khác giữ (tắt extension ghi màn hình khác, bấm Kết thúc rồi Bắt đầu lại)."
-              : "Hãy phát tiếng trong tab Meet rồi bấm Bắt đầu lại."
+              : "Quay lại tab Meet và bấm Bắt đầu lại."
           }`,
           ws_retrying: `Audio: ${a.detail || "đang thử nối lại ASR..."}`,
           ws_dead: "Audio LỖI: không nối được server ASR. Kiểm tra server asr-live.",
@@ -217,6 +218,8 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
     network: "Không gọi được web app — kiểm tra mạng, rồi Reload extension ở chrome://extensions để nhận quyền host mới.",
     api_failed: "Không tạo được phiên — kiểm tra mạng và địa chỉ web app.",
     auto_off: "Chế độ tự động đang tắt.",
+    ending: "Phiên này đang kết xuất. Hãy chờ lưu xong.",
+    capture_failed: "Chưa mở được trang ghi âm. Hãy thử lại trên tab Meet.",
     error: "Lỗi không xác định — thử lại.",
   };
 
@@ -252,7 +255,7 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
           showActionMsg((REASONS[res.reason] || REASONS.error) + extra, true);
         } else if (res && res.ok) {
           showActionMsg(
-            res.reused ? "Phiên đã tồn tại — tiếp tục ghi." : "Đã bắt đầu ghi phiên này.",
+            "Đang mở trang ghi âm…",
             false
           );
         }
@@ -269,6 +272,10 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
 
   const END_REASONS = {
     no_session: "Tab này không có phiên đang ghi (có thể đã kết thúc trước đó).",
+    audio_pending: "Chưa xác nhận được bản ghi đã lưu. Giữ trang ghi âm mở và thử kết xuất lại.",
+    pending_events: "Chưa đồng bộ xong bình luận hoặc danh sách tham gia. Hãy thử kết xuất lại.",
+    token_expired: REASONS.token_expired,
+    network: REASONS.network,
     error: "Lỗi không xác định — thử lại.",
   };
 
@@ -280,6 +287,7 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
       showActionMsg("Đang kết thúc và kết xuất...", false);
       chrome.runtime.sendMessage({ type: "CN_MANUAL_END", tabId: tab.id }, (res) => {
         setBusy($("endBtn"), false);
+        actionMessageUntil = Date.now() + 12000;
         if (res && res.ok) {
           if (res.empty) {
             showActionMsg(
@@ -368,7 +376,7 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
           chrome.runtime.sendMessage({ type: "CN_GET_STATE" }, (st) => {
             if (!st) return;
             const live = st.liveTabs || [];
-            fillLiveCard(tid != null ? live.find((t) => t.tabId === tid) || null : null);
+            fillLiveCard(tid != null ? live.find((t) => t.tabId === tid || t.recorderTabId === tid) || null : null);
           });
         });
       }
@@ -440,8 +448,6 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
     });
   });
 
-  // Quyền micro: phải xin trong popup (có gesture). Quyền lưu theo origin
-  // extension nên offscreen sau đó lấy mic im lặng. Không có mic thì họp solo câm.
   refresh();
   refreshServerSessions();
   // Audio starts asynchronously after session creation. Keep diagnostics live

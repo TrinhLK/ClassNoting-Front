@@ -25,7 +25,7 @@ Extension EzNoting kết nối Google Meet trên Chrome với ứng dụng web E
 • Gom lời của cùng một tài khoản thành đoạn sau 5 nhịp im lặng, mỗi nhịp ít nhất 1 giây; đổi tài khoản mở đoạn mới khi nhận dạng có kết quả.
 • Kết thúc phiên để lưu biên bản; xem lại và sử dụng các công cụ xử lý biên bản trên web.
 
-Cách bắt đầu: cài extension, đăng nhập EzNoting trong cùng profile Chrome, mở Meet. Phụ đề không bắt buộc và extension không tự bật phụ đề. Mở khung chat nếu muốn đồng bộ tin nhắn. Bấm biểu tượng EzNoting rồi chọn “Bắt đầu tab này”. Cấp quyền micro nếu muốn ghi giọng của chính bạn; luồng micro chỉ mở khi extension xác nhận mic Meet đang bật. Có thể bật chế độ tự động ghi riêng trong Cài đặt nâng cao.
+Cách bắt đầu: cài extension, đăng nhập EzNoting trong cùng profile Chrome, mở Meet. Phụ đề không bắt buộc và extension không tự bật phụ đề. Mở khung chat nếu muốn đồng bộ tin nhắn. Bấm biểu tượng EzNoting rồi chọn “Bắt đầu tab này”. EzNoting mở trang ghi âm và thu âm thanh phát từ tab Meet. Có thể bật tự động đồng bộ người tham gia và chat trong Cài đặt nâng cao.
 
 Extension cần kết nối Internet và tài khoản EzNoting. Âm thanh được gửi tới máy chủ nhận dạng; âm thanh bản ghi, transcript, chat và thông tin người tham gia được lưu trên hệ thống EzNoting. Hãy thông báo và có sự đồng ý phù hợp của người tham gia trước khi ghi.
 
@@ -42,6 +42,7 @@ Ghi chú cuộc họp Google Meet do người dùng lựa chọn và đồng b�
 | Quyền | Lý do sử dụng |
 | --- | --- |
 | activeTab | Cho phép thao tác bắt đầu ghi trên tab người dùng đang chọn từ popup. |
+| tabCapture | Thu âm thanh từ tab Google Meet sau khi người dùng bấm Bắt đầu tab này. |
 | storage | Lưu cài đặt; token đăng nhập được giữ trong storage.session. |
 | notifications | Thông báo cần đăng nhập hoặc cuộc họp đã được lưu. |
 | alarms | Kiểm tra phiên còn hoạt động và phục hồi trạng thái service worker. |
@@ -60,8 +61,8 @@ Không chạy mã từ xa: JavaScript được đóng gói trong ZIP. Dịch v�
 1. Cài extension, mở https://noting.io.vn/ và đăng nhập bằng tài khoản Google của người kiểm duyệt. Không cung cấp mật khẩu thật trong hồ sơ.
 2. Mở Google Meet, tham gia một phòng có ít nhất hai tài khoản thử nghiệm; giữ phụ đề và khung chat tắt để thử nhận diện người nói. Sau đó mở khung chat, gửi tin nhắn từ cả người ghi và người tham gia để thử đồng bộ chat.
 3. Mở popup, chọn “Bắt đầu tab này”; nếu chưa nhận đăng nhập, tải lại trang EzNoting sau khi cài extension.
-4. Cấp micro nếu thử giọng người cài extension. Mở trang live từ popup/dashboard; thử lời nói, chat và chuyển tài khoản phát biểu.
-5. Bấm “Kết thúc & tạo biên bản” và kiểm tra bản ghi trên web.
+4. Kiểm tra trang ghi âm tự mở và hiển thị phiên âm từ âm thanh tab Meet. Thử lời nói, chat và chuyển tài khoản phát biểu.
+5. Bấm “Kết thúc & kết xuất” và kiểm tra bản ghi trên web.
 
 Lưu ý vận hành: cần cấu hình ID do Chrome Store cấp trong NEXT_PUBLIC_EXTENSION_ID của web trước khi người kiểm duyệt thử đăng nhập. Chưa submit nếu chưa kiểm tra cầu xác thực với ID đó.
 

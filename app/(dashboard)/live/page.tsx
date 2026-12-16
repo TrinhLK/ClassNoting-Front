@@ -16,13 +16,15 @@ function LiveRecordingContent() {
   return (
     <LiveRecordingState
       extensionSessionId={searchParams.get("extensionSessionId") || undefined}
+      recorderExtensionId={searchParams.get("recorderExtension") || undefined}
+      recorderLaunch={searchParams.get("recorderLaunch") || undefined}
       initialCaptureSystemAudio={searchParams.get("capture") === "tab"}
       initialLanguage={language}
       initialTitle={title || `Cuộc họp trực tiếp ${new Date().toLocaleDateString("vi-VN")}`}
       initialObjectives={objectives}
-      onFinish={() => {
+      onFinish={(meetingId) => {
         toast.success("Đã lưu ghi âm!");
-        router.push("/");
+        router.push(meetingId ? `/meeting/${encodeURIComponent(meetingId)}` : "/");
       }}
       onBack={() => router.push("/")}
     />

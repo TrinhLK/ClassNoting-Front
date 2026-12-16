@@ -19,6 +19,7 @@ import { createAiSessionId } from "../lib/ai-session";
 import { useRecordingAllowance } from "../hooks/useRecordingAllowance";
 import { LOW_BALANCE_MS, PREMIUM_REQUIRED } from "../lib/minute-plan";
 import { saveExtensionRecording } from "../lib/extension-recording-client";
+import { useExtensionRecorder } from "../hooks/useExtensionRecorder";
 
 type SummaryItem = {
   id: number;
@@ -46,14 +47,16 @@ const MobileTabBtn = ({ active, onClick, icon: Icon, label }: MobileTabBtnProps)
 );
 
 export default function LiveRecordingState({
-  onFinish, onBack, initialLanguage = "vi", initialTitle, initialObjectives, extensionSessionId, initialCaptureSystemAudio = false
+  onFinish, onBack, initialLanguage = "vi", initialTitle, initialObjectives, extensionSessionId, recorderExtensionId, recorderLaunch, initialCaptureSystemAudio = false
 }: {
-  onFinish: () => void,
+  onFinish: (meetingId?: string) => void,
   onBack: () => void,
   initialLanguage?: "vi" | "en",
   initialTitle?: string,
   initialObjectives?: string,
   extensionSessionId?: string,
+  recorderExtensionId?: string,
+  recorderLaunch?: string,
   initialCaptureSystemAudio?: boolean
 }) {
   const { user } = useAuth();
@@ -61,6 +64,7 @@ export default function LiveRecordingState({
   const [timer, setTimer] = useState(0);
   const [volume, setVolume] = useState(0);
   const [isRecording, setIsRecording] = useState(false);
+  const [needsPlayback, setNeedsPlayback] = useState(false);
   const [mobileTab, setMobileTab] = useState<"transcript" | "meet" | "summary">("transcript");
   const [isUploading, setIsUploading] = useState(false);
   const [language, setLanguage] = useState<"vi" | "en">(initialLanguage);
@@ -253,8 +257,14 @@ export default function LiveRecordingState({
     (localASR.connectionError && !localASR.isListening) || (remoteASR.connectionError && !remoteASR.isListening)
   );
   const startListening = async (stream: MediaStream, offset: number, lang: string) => {
-    await localASR.startListening(micStreamRef.current || stream, offset, lang);
-    if (sysStreamRef.current) await remoteASR.startListening(new MediaStream(sysStreamRef.current.getAudioTracks()), offset, lang);
+    const systemStream = sysStreamRef.current;
+    if (micStreamRef.current || !systemStream) {
+      await localASR.startListening(micStreamRef.current || stream, offset, lang);
+    }
+    if (systemStream) {
+      const audio = systemStream === stream ? stream : new MediaStream(systemStream.getAudioTracks());
+      await remoteASR.startListening(audio, offset, lang);
+    }
   };
   const stopListening = async () => { await Promise.all([localASR.stopListening(), remoteASR.stopListening()]); };
   const resetTranscript = () => { localASR.resetTranscript(); remoteASR.resetTranscript(); };
@@ -476,7 +486,7 @@ export default function LiveRecordingState({
     if (liveSessionIdRef.current) void endLiveSession(liveSessionIdRef.current);
   }, [releaseCapture]);
 
-  const startRecordingSession = useCallback(async () => {
+  const startRecordingSession = useCallback(async (extensionStreamId?: string) => {
     if (!user || startInFlight.current || saveInFlight.current) return;
     startInFlight.current = true;
     captureCancelled.current = false;
@@ -514,7 +524,24 @@ export default function LiveRecordingState({
 
       let finalStream: MediaStream;
 
-      if (!captureSystemAudio) {
+      if (extensionStreamId) {
+        const constraints = {
+          mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: extensionStreamId },
+        };
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: constraints as MediaTrackConstraints,
+          video: false,
+        });
+        sysStreamRef.current = stream;
+        if (!stream.getAudioTracks().length) throw new Error("Tab Meet không có luồng âm thanh.");
+        // Chrome redirects audio from the captured tab. Play it through the recorder.
+        const playback = new AudioContext();
+        audioContextRef.current = playback;
+        playback.createMediaStreamSource(stream).connect(playback.destination);
+        setNeedsPlayback(playback.state === "suspended");
+        void playback.resume().then(() => setNeedsPlayback(false), () => {});
+        finalStream = stream;
+      } else if (!captureSystemAudio) {
         // --- NORMAL MODE (Mic Only) ---
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         micStreamRef.current = stream;
@@ -601,6 +628,7 @@ export default function LiveRecordingState({
       setupVisualizer(finalStream); // Gọi hàm visualizer đã tách
       startListening(finalStream, timer, language);
       requestWakeLock();
+      return true;
     } catch (err) {
       setIsRecording(false);
       if (mediaRecorderRef.current?.state !== "paused") releaseCapture();
@@ -679,16 +707,23 @@ export default function LiveRecordingState({
   }, [resetTranscript, confirm]);
 
   const handleSaveAndProcess = useCallback(async () => {
-    if (!user) return toast.error("Vui lòng đăng nhập!");
+    if (!user) {
+      toast.error("Vui lòng đăng nhập!");
+      return;
+    }
     if (saveInFlight.current || !liveSessionIdRef.current) return;
     saveInFlight.current = true;
     setIsUploading(true);
 
     try {
       await stopRecordingSession();
+      const recorder = mediaRecorderRef.current;
+      const finalChunk = recorder && recorder.state !== "inactive"
+        ? new Promise<void>(resolve => recorder.addEventListener("stop", () => resolve(), { once: true }))
+        : Promise.resolve();
       handeFullStop();
-      // Chờ đủ thời gian để MediaRecorder đẩy chunk cuối vào mảng
-      await new Promise(r => setTimeout(r, 1500));
+      setNeedsPlayback(false);
+      await finalChunk;
 
       await draftWriteRef.current;
       let audioBlob: Blob;
@@ -702,6 +737,7 @@ export default function LiveRecordingState({
         console.error("Failed to load audio from IndexedDB:", err);
         audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
       }
+      if (extensionSessionId && !audioBlob.size) throw new Error("Chưa có dữ liệu âm thanh để lưu.");
       const extension = audioBlob.type.startsWith("audio/mp4") ? "m4a" : "webm";
       const fileName = `Live Meeting ${new Date().toLocaleString('vi-VN').replace(/[:/]/g, '-')}.${extension}`;
       const file = new File([audioBlob], fileName, { type: audioBlob.type || 'audio/webm' });
@@ -767,27 +803,34 @@ export default function LiveRecordingState({
         : meeting.id;
       if (!extensionSessionId) await saveMeeting(meeting);
 
-      try {
-        if (premiumRef.current) await postGemini({ mode: "speaker_names", text: "Đối chiếu tên sau khi lưu ghi âm", sessionId: `speakers-${savedMeetingId}`, aiMeeting: { kind: "meeting", id: savedMeetingId } });
-      } catch (error) {
-        toast.warning(error instanceof Error ? error.message : "Đã lưu audio, chưa đối chiếu được tên người nói");
-      }
+      const completeProcessing = async () => {
+        try {
+          if (premiumRef.current) await postGemini({ mode: "speaker_names", text: "Đối chiếu tên sau khi lưu ghi âm", sessionId: `speakers-${savedMeetingId}`, aiMeeting: { kind: "meeting", id: savedMeetingId } });
+        } catch (error) {
+          toast.warning(error instanceof Error ? error.message : "Đã lưu audio, chưa đối chiếu được tên người nói");
+        }
 
-      try {
-        const { deleteDraft } = await import("../lib/indexedDB");
-        await deleteDraft(draftIdRef.current);
-      } catch (err) {
-        console.error("Failed to delete draft:", err);
-      }
+        try {
+          const { deleteDraft } = await import("../lib/indexedDB");
+          await deleteDraft(draftIdRef.current);
+        } catch (err) {
+          console.error("Failed to delete draft:", err);
+        }
 
-      // Queue the full-audio pass; failure must not discard the saved live transcript.
-      try {
-        const token = await user.getIdToken();
-        const res = await fetch(`/api/meetings/${savedMeetingId}/refine`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
-        if (!res.ok) toast.warning("Đã lưu cuộc họp. Chưa chạy được hậu xử lý; có thể thử lại trong chi tiết.");
-      } catch { toast.warning("Đã lưu cuộc họp; hậu xử lý sẽ cần thử lại."); }
-      // 5. Xong -> Quay về Dashboard
+        // Queue the full-audio pass; failure must not discard the saved live transcript.
+        try {
+          const token = await user.getIdToken();
+          const res = await fetch(`/api/meetings/${savedMeetingId}/refine`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+          if (!res.ok) toast.warning("Đã lưu cuộc họp. Chưa chạy được hậu xử lý; có thể thử lại trong chi tiết.");
+        } catch { toast.warning("Đã lưu cuộc họp; hậu xử lý sẽ cần thử lại."); }
+      };
+      if (recorderLaunch) {
+        void completeProcessing();
+        return savedMeetingId;
+      }
+      await completeProcessing();
       onFinish();
+      return savedMeetingId;
 
     } catch (e) {
       console.error(e);
@@ -796,12 +839,18 @@ export default function LiveRecordingState({
       saveInFlight.current = false;
       setIsUploading(false);
     }
-  }, [user, stopRecordingSession, handeFullStop, summaries, timer, language, meetingTitle, objectives, extensionSessionId, onFinish, toast]);
+  }, [user, stopRecordingSession, handeFullStop, summaries, timer, language, meetingTitle, objectives, extensionSessionId, recorderLaunch, onFinish, toast]);
+
+  const extensionRecorder = useExtensionRecorder({
+    sessionId: extensionSessionId, extensionId: recorderExtensionId, launch: recorderLaunch,
+    signedIn: Boolean(user), start: startRecordingSession, save: handleSaveAndProcess, onFinish,
+  });
+  const finishRecording = extensionRecorder.enabled ? extensionRecorder.requestFinish : handleSaveAndProcess;
 
   autoSaveOnLimit.current = () => {
     if (saveInFlight.current) return;
     toast.warning("Đã hết phút ghi âm. EzNoting đang dừng và lưu cuộc họp.");
-    void handleSaveAndProcess();
+    void finishRecording();
   };
 
   const formatTime = useCallback((s: number) => {
@@ -817,10 +866,10 @@ export default function LiveRecordingState({
         liveSessionId={allowance?.canUsePremium ? liveSessionId : null}
         isCopied={isCopied}
         onBack={() => {
-          if (liveSessionIdRef.current) void handleSaveAndProcess();
+          if (extensionRecorder.enabled || liveSessionIdRef.current) void finishRecording();
           else onBack();
         }}
-        onSave={handleSaveAndProcess}
+        onSave={finishRecording}
         onCopyShareLink={() => {
           const url = `${window.location.origin}/live/${liveSessionId}`;
           navigator.clipboard.writeText(url);
@@ -863,14 +912,23 @@ export default function LiveRecordingState({
             </div>
           )}
 
-          <LiveControls
+          {extensionRecorder.enabled ? (
+            <div role="status" className={`rounded-xl px-4 py-3 text-sm font-medium ${extensionRecorder.failed ? "bg-amber-50 text-amber-900" : "bg-white text-slate-700"}`}>
+              {extensionRecorder.status}
+              {needsPlayback && (
+                <button className="ml-3 font-semibold text-indigo-700" onClick={() => void audioContextRef.current?.resume()}>
+                  Bật nghe âm thanh Meet
+                </button>
+              )}
+            </div>
+          ) : <LiveControls
             isListening={isRecording}
             volume={volume}
             captureSystemAudio={captureSystemAudio}
             onToggleRecord={handleToggleRecord}
             onToggleCaptureSystemAudio={toggleCaptureSystemAudio}
             canToggleSystemAudio={!isRecording}
-          />
+          />}
         </div>
         <div className="flex rounded-xl bg-slate-200 p-1 md:hidden">
           <MobileTabBtn active={visibleMobileTab === 'transcript'} onClick={() => setMobileTab('transcript')} icon={AlignLeft} label="Hội thoại" />

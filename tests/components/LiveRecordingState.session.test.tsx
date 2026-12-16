@@ -2,22 +2,24 @@ import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import LiveRecordingState from "@/app/components/LiveRecordingState";
-import { requestSegmentSummary } from "@/app/lib/api";
+import { requestSegmentSummary, uploadAudioToFirebase } from "@/app/lib/api";
+import { saveExtensionRecording } from "@/app/lib/extension-recording-client";
 
 const transcription = vi.hoisted(() => ({
   onFinal: (() => {}) as (event: { speaker: number; content: string }) => void,
   listening: true,
   connectionError: null as string | null,
   retry: vi.fn(),
+  start: vi.fn(),
 }));
-const recording = vi.hoisted(() => ({ user: null as { uid: string } | null, release: vi.fn(), pause: vi.fn() }));
+const recording = vi.hoisted(() => ({ user: null as { uid: string; getIdToken?: () => Promise<string> } | null, release: vi.fn(), pause: vi.fn() }));
 vi.mock("@/app/hooks/useLocalTranscription", () => ({ default: (callback: (event: { speaker: number; content: string }) => void) => {
   transcription.onFinal = callback;
   return { segments: [], interimContent: "", isListening: transcription.listening,
-    connectionError: transcription.connectionError, startListening: vi.fn(), stopListening: vi.fn(), resetTranscript: vi.fn(), retryConnection: transcription.retry };
+    connectionError: transcription.connectionError, startListening: transcription.start, stopListening: vi.fn(), resetTranscript: vi.fn(), retryConnection: transcription.retry };
 } }));
 vi.mock("@/app/hooks/useRecordingAllowance", () => ({ useRecordingAllowance: () => ({ allowance: { unlimited: true, canUsePremium: true }, start: vi.fn(), stop: recording.release }) }));
-vi.mock("@/app/lib/api", () => ({ requestSegmentSummary: vi.fn(), uploadAudioToFirebase: vi.fn() }));
+vi.mock("@/app/lib/api", () => ({ requestSegmentSummary: vi.fn(), uploadAudioToFirebase: vi.fn(), postGemini: vi.fn() }));
 vi.mock("@/app/context/AuthContext", () => ({ useAuth: () => ({ user: recording.user }) }));
 vi.mock("@/app/lib/db", () => ({ saveMeeting: vi.fn(), updateLiveSession: vi.fn(), endLiveSession: vi.fn() }));
 vi.mock("@/app/context/GlobalUIProvider", () => ({ useGlobalUI: () => ({
@@ -30,6 +32,11 @@ vi.mock("@/app/components/Live/Controls", () => ({ default: ({ isListening, onTo
 vi.mock("@/app/components/Live/Header", () => ({ default: () => null }));
 vi.mock("@/app/components/Live/StatusBar", () => ({ default: () => null }));
 vi.mock("@/app/components/Live/LVSummaryPanel", () => ({ default: () => null }));
+vi.mock("@/app/components/Live/MeetActivityPanel", () => ({ default: () => null }));
+vi.mock("@/app/lib/extension-recording-client", () => ({ saveExtensionRecording: vi.fn() }));
+vi.mock("@/app/lib/indexedDB", () => ({
+  getDraftFull: vi.fn(), saveDraftMeta: vi.fn(), appendAudioChunks: vi.fn(), deleteDraft: vi.fn(),
+}));
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -102,4 +109,66 @@ it("keeps recording and allows ASR to reconnect without pausing or releasing the
   expect(recording.pause).not.toHaveBeenCalled();
   expect(recording.release).not.toHaveBeenCalled();
   expect(props.onFinish).not.toHaveBeenCalled();
+});
+
+it("records the extension stream directly and saves its final chunk under the same Meet session", async () => {
+  recording.user = { uid: "test", getIdToken: async () => "token" };
+  const messages = { addListener: vi.fn() };
+  const track = { stop: vi.fn() };
+  const source = { getTracks: () => [track], getAudioTracks: () => [track] };
+  const devices = { getUserMedia: vi.fn(async () => source), getDisplayMedia: vi.fn() };
+  const send = vi.fn();
+  vi.stubGlobal("chrome", { runtime: { connect: () => ({
+    postMessage: send, onMessage: messages, onDisconnect: { addListener: vi.fn() }, disconnect: vi.fn(),
+  }) } });
+  vi.stubGlobal("navigator", { mediaDevices: devices });
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true })));
+  vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+  vi.stubGlobal("MediaRecorder", class extends EventTarget {
+    static isTypeSupported = () => true;
+    state = "inactive";
+    ondataavailable?: (event: { data: Blob }) => void;
+    start() { this.state = "recording"; }
+    pause() { this.state = "paused"; }
+    stop() {
+      this.state = "inactive";
+      this.ondataavailable?.({ data: new Blob(["final audio"], { type: "audio/webm" }) });
+      this.dispatchEvent(new Event("stop"));
+    }
+  });
+  vi.stubGlobal("AudioContext", class {
+    state = "running";
+    destination = {};
+    createAnalyser() { return { frequencyBinCount: 1, getByteFrequencyData: vi.fn() }; }
+    createMediaStreamSource() { return { connect: vi.fn() }; }
+    resume = vi.fn(async () => {});
+    close = vi.fn(async () => {});
+  });
+  vi.mocked(uploadAudioToFirebase).mockResolvedValue("https://audio.test/recording");
+  vi.mocked(saveExtensionRecording).mockResolvedValue("ext_session-a");
+
+  const onFinish = vi.fn();
+  render(<LiveRecordingState onFinish={onFinish} onBack={vi.fn()} extensionSessionId="session-a"
+    recorderExtensionId={"a".repeat(32)} recorderLaunch="launch" initialCaptureSystemAudio />);
+  const receive = messages.addListener.mock.calls[0][0];
+  await act(async () => receive({ type: "connected" }));
+  expect(send).toHaveBeenCalledWith({ type: "ready" });
+  await act(async () => receive({ type: "capture", streamId: "chrome-tab-token" }));
+  expect(devices.getUserMedia).toHaveBeenCalledExactlyOnceWith({
+    audio: { mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: "chrome-tab-token" } },
+    video: false,
+  });
+  expect(devices.getDisplayMedia).not.toHaveBeenCalled();
+  expect(transcription.start).toHaveBeenCalledExactlyOnceWith(source, 0, "vi");
+  expect(send).toHaveBeenCalledWith({ type: "started" });
+  await act(async () => receive({ type: "stop" }));
+  expect(track.stop).toHaveBeenCalled();
+  expect(vi.mocked(uploadAudioToFirebase).mock.calls[0][0].size).toBe("final audio".length);
+  expect(saveExtensionRecording).toHaveBeenCalledWith("session-a", expect.objectContaining({
+    audioUrl: "https://audio.test/recording", extensionSessionId: "session-a",
+  }), "token");
+  expect(onFinish).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledWith({ type: "saved", meetingId: "ext_session-a" });
+  await act(async () => receive({ type: "finished", meetingId: "ext_session-a" }));
+  expect(onFinish).toHaveBeenCalledWith("ext_session-a");
 });

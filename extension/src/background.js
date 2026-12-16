@@ -53,29 +53,54 @@ async function apiFetch(path, body, method) {
   return res;
 }
 
-// Kết thúc 1 session theo id (không cần tab — dọn được cả phiên mồ côi).
-// Trả { meetingId, empty, counts } hoặc { error }.
-async function endSessionById(sessionId, reason) {
-  for (const [tabId, t] of tabs.entries()) {
-    if (t.sessionId === sessionId) {
-      // Keep session attached until final audio/transcripts have drained.
-      try {
-        chrome.tabs.sendMessage(tabId, { type: "CN_STOP" }).catch(() => {});
-      } catch (e) { /* tab đã đóng */ }
-      const stopped = await stopAudioCapture(tabId);
-      if (stopped?.archiveFailed) return { error: "audio_pending" };
-      if (t.flushing) await t.flushing;
-      while (t.queue.length) { const before = t.queue.length; await flushTab(tabId); if (t.queue.length >= before) return { error: "pending_events" }; }
+// Treat concurrent Stop requests from Meet and the recorder as one operation.
+const endingSessions = new Map();
+
+function endSessionById(sessionId) {
+  if (!endingSessions.has(sessionId)) {
+    endingSessions.set(sessionId, finishSession(sessionId).finally(() => endingSessions.delete(sessionId)));
+  }
+  return endingSessions.get(sessionId);
+}
+
+async function finishSession(sessionId) {
+  await tabsReady;
+  const entries = [...tabs].filter(([, tab]) => tab.sessionId === sessionId);
+  try {
+    for (const [tabId, tab] of entries) {
+      if (!tab.extraTab) {
+        const stopped = await chrome.tabs.sendMessage(tabId, { type: "CN_STOP" }).catch(() => null);
+        if (stopped?.ok === false) return { error: "pending_events" };
+      }
+      if (tab.flushing) await tab.flushing;
+      while (tab.queue.length) {
+        const before = tab.queue.length;
+        await flushTab(tabId);
+        if (tab.queue.length >= before) return { error: "pending_events" };
+      }
+    }
+
+    let result;
+    for (const [, tab] of entries) {
+      const saved = await stopAudioCapture(tab);
+      if (saved?.archiveFailed) return { error: "audio_pending" };
+      if (saved?.meetingId) result = { meetingId: saved.meetingId };
+    }
+    if (!result) {
+      const res = await apiFetch("/api/extension/end", { sessionId });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) return { error: "api_failed", status: res.status };
+      result = data;
+    }
+
+    for (const [tabId, tab] of entries) {
+      if (tab.recorderPort) replyToRecorder(tab.recorderPort, { type: "finished", ...result });
+      if (tabs.get(tabId) !== tab) continue;
       tabs.delete(tabId);
       setBadge(tabId, "", undefined);
     }
-  }
-  persistTabs();
-  try {
-    const res = await apiFetch("/api/extension/end", { sessionId });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.ok) return data;
-    return { error: "api_failed", status: res.status };
+    await persistTabs();
+    return result;
   } catch (e) {
     if (e.code === "NO_AUTH" || e.code === "UNAUTHORIZED") return { error: "token_expired" };
     return { error: "network" };
@@ -168,12 +193,28 @@ async function pushSession(tabId, sessionId) {
 // riêng tab hiện tại, không yêu cầu bật quyền tự động ghi.
 // tryEnsureSession trả { sessionId } hoặc { error, status } để popup chẩn đoán
 // chính xác (thay vì một message chung chung).
+const pendingSessions = new Map();
+
 async function tryEnsureSession(tabId, info, opts) {
+  await tabsReady;
+  const pending = pendingSessions.get(tabId);
+  if (pending) {
+    const result = await pending;
+    if (result.sessionId || !opts?.manual) return result;
+  }
+  if (pendingSessions.has(tabId)) return tryEnsureSession(tabId, info, opts);
+  const task = ensureSessionForTab(tabId, info, opts).finally(() => pendingSessions.delete(tabId));
+  pendingSessions.set(tabId, task);
+  return task;
+}
+
+async function ensureSessionForTab(tabId, info, opts) {
   const { autoStart, consent } = await getSettings();
   if (!opts?.manual && !consent) return { error: "no_consent" };
   if (!opts?.manual && !autoStart) return { error: "auto_off" };
   const existing = tabs.get(tabId);
   if (existing?.sessionId) {
+    if (endingSessions.has(existing.sessionId)) return { error: "ending" };
     existing.lastSeen = Date.now();
     // BẮT BUỘC gửi CN_SESSION (không chỉ trả sendResponse — content không đọc
     // response của CN_MEETING_STATE). Thiếu dòng này, tab F5 lại là mồ côi
@@ -215,11 +256,6 @@ async function tryEnsureSession(tabId, info, opts) {
     persistTabs();
     setBadge(tabId, "REC", "#dc2626");
     pushSession(tabId, data.sessionId);
-    startAudioCapture(tabId, data.sessionId, data.provider || info.provider).catch(() => {
-      // Thu audio thất bại (quyền/tab chưa audible) → vẫn giữ roster/chat/captions,
-      // báo user bấm popup để thử lại (có user gesture).
-      setBadge(tabId, "!", "#d97706");
-    });
     return { sessionId: data.sessionId, reused: !!data.reused };
   } catch (e) {
     if (e.code === "NO_AUTH" || e.code === "UNAUTHORIZED") {
@@ -243,37 +279,133 @@ function setAudioState(tabId, audioState) {
   t.audioState = Object.assign({ at: Date.now() }, audioState);
 }
 
-// Audio coi là khỏe khi đang thu/nối tốt — các trạng thái còn lại đều đáng thử lại.
-function isAudioHealthy(t) {
-  const s = t && t.audioState && t.audioState.state;
-  return s === "web_recording" || s === "capturing" || s === "ws_open" || s === "transcribing" || s === "speaker_status" || s === "diarization_disabled" || s === "protocol_error" || s === "ws_connecting" || s === "ws_retrying" || s === "starting";
-}
-
-async function startAudioCapture(tabId, sessionId) {
-  const t = tabs.get(tabId);
-  setAudioState(tabId, { state: "starting", detail: "Đang mở ghi âm trên EzNoting" });
-  const { appOrigin } = await getSettings();
-  if (t?.recorderTabId) {
-    const existing = await chrome.tabs.get(t.recorderTabId).catch(() => null);
-    if (existing) { await chrome.tabs.update(existing.id, { active: true }); return; }
-  }
-  const query = new URLSearchParams({ extensionSessionId: sessionId, capture: "tab" });
-  const recorder = await chrome.tabs.create({ url: `${appOrigin}/live?${query}` });
-  if (t) t.recorderTabId = recorder.id;
-  await persistTabs();
-  setAudioState(tabId, { state: "web_recording", detail: "Mở EzNoting, bấm Bắt đầu rồi chọn tab cuộc họp và chia sẻ âm thanh." });
-}
-
-async function stopAudioCapture(tabId) {
+function replyToRecorder(port, message) {
   try {
-    return await chrome.runtime.sendMessage({ type: "CN_AUDIO_STOP", tabId });
-  } catch (e) { /* offscreen chưa chạy */ }
+    port.postMessage(message);
+    return true;
+  } catch {
+    return false;
+  }
 }
+
+async function startAudioCapture(tabId, tab) {
+  if (tab.openingRecorder) return tab.openingRecorder;
+  tab.openingRecorder = (async () => {
+    if (tab.recorderTabId && ["starting", "web_recording", "saving"].includes(tab.audioState?.state)) {
+      const existing = await chrome.tabs.get(tab.recorderTabId).catch(() => null);
+      if (existing && (tab.audioState.state !== "starting" || Date.now() - tab.audioState.at < 45000)) {
+        await chrome.tabs.update(existing.id, { active: true });
+        return;
+      }
+      if (tab.captureRequested) throw new Error("Hãy mở lại trang ghi âm để lưu phiên hiện tại.");
+    }
+    if (tab.captureRequested) throw new Error("Hãy lưu phiên hiện tại trước khi ghi lại.");
+    const { appOrigin } = await getSettings();
+    const launch = crypto.randomUUID();
+    setAudioState(tabId, { state: "starting" });
+    const query = new URLSearchParams({
+      extensionSessionId: tab.sessionId, capture: "tab", recorderExtension: chrome.runtime.id, recorderLaunch: launch,
+    });
+    const url = `${appOrigin}/live?${query}`;
+    const previous = tab.recorderTabId && await chrome.tabs.get(tab.recorderTabId).catch(() => null);
+    const recorder = previous?.url?.startsWith(`${appOrigin}/live?`)
+      ? await chrome.tabs.update(previous.id, { url, active: true })
+      : await chrome.tabs.create({ url });
+    tab.recorderLaunch = launch;
+    tab.recorderTabId = recorder.id;
+    await persistTabs();
+  })().finally(() => { tab.openingRecorder = null; });
+  return tab.openingRecorder;
+}
+
+async function stopAudioCapture(tab) {
+  if (tab.openingRecorder) await tab.openingRecorder.catch(() => {});
+  if (tab.delivery) await tab.delivery;
+  if (!tab.captureRequested) return null;
+  if (!tab.recorderPort || !tab.recorderReady) return { archiveFailed: true };
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => finish({ archiveFailed: true }), 240000);
+    function finish(result) {
+      clearTimeout(timer);
+      tab.resolveSave = null;
+      resolve(result);
+    }
+    tab.resolveSave = finish;
+    if (!replyToRecorder(tab.recorderPort, { type: "stop" })) finish({ archiveFailed: true });
+  });
+}
+
+chrome.runtime.onConnectExternal.addListener((port) => {
+  if (port.name !== "classnoting-recorder") return;
+  let linked;
+  let targetTabId;
+
+  port.onMessage.addListener((msg) => {
+    void (async () => {
+      await tabsReady;
+      if (msg.type === "hello") {
+        const { appOrigin } = await getSettings();
+        const senderUrl = new URL(port.sender?.url || "about:blank");
+        if (senderUrl.origin !== appOrigin || senderUrl.pathname !== "/live" || port.sender?.frameId !== 0) return;
+        for (const [tabId, tab] of tabs) {
+          if (tab.recorderTabId !== port.sender?.tab?.id || tab.sessionId !== msg.sessionId || tab.recorderLaunch !== msg.launch) continue;
+          linked = tab;
+          targetTabId = tabId;
+          tab.recorderPort = port;
+          replyToRecorder(port, { type: "connected" });
+          break;
+        }
+        return;
+      }
+      if (!linked || linked.recorderPort !== port) return;
+      const tab = linked;
+      if (msg.type === "ready") {
+        tab.recorderReady = true;
+        if (endingSessions.has(tab.sessionId) || tab.captureRequested || tab.delivery || tab.audioState?.state !== "starting") return;
+        tab.delivery = (async () => {
+          try {
+            const streamId = await chrome.tabCapture.getMediaStreamId({
+              targetTabId, consumerTabId: tab.recorderTabId,
+            });
+            tab.captureRequested = replyToRecorder(port, { type: "capture", streamId });
+            if (!tab.captureRequested) throw new Error("Trang ghi âm đã ngắt kết nối.");
+          } catch (error) {
+            setAudioState(targetTabId, { state: "capture_failed", detail: error.message });
+            replyToRecorder(port, { type: "capture_failed", detail: error.message });
+          }
+          await persistTabs();
+        })().finally(() => { tab.delivery = null; });
+      } else if (msg.type === "started" && tab.captureRequested) {
+        setAudioState(targetTabId, { state: "web_recording" });
+        await persistTabs();
+      } else if (msg.type === "capture_failed" && tab.captureRequested) {
+        tab.captureRequested = false;
+        tab.resolveSave?.(null);
+        setAudioState(targetTabId, { state: "capture_failed", detail: msg.detail });
+        await persistTabs();
+      } else if (msg.type === "saved" && tab.resolveSave && typeof msg.meetingId === "string" && msg.meetingId) {
+        tab.resolveSave({ meetingId: msg.meetingId });
+      } else if (msg.type === "save_failed") {
+        tab.resolveSave?.({ archiveFailed: true });
+      } else if (msg.type === "finish") {
+        const result = await endSessionById(tab.sessionId);
+        if (result.error && tab.recorderPort) replyToRecorder(tab.recorderPort, { type: "finish_failed", reason: result.error });
+      }
+    })().catch(() => {});
+  });
+
+  port.onDisconnect.addListener(() => {
+    if (!linked || linked.recorderPort !== port) return;
+    linked.recorderPort = null;
+    linked.recorderReady = false;
+    linked.resolveSave?.({ archiveFailed: true });
+  });
+});
 
 async function stopExtraTab(tabId) {
   const t = tabs.get(tabId);
   if (!t) return { ok: true, extraStopped: true };
-  const stopped = await stopAudioCapture(tabId);
+  const stopped = await stopAudioCapture(t);
   if (stopped?.archiveFailed) return { ok: false, reason: "audio_pending" };
   if (t.flushing) await t.flushing;
   while (t.queue.length) {
@@ -301,7 +433,7 @@ async function endSession(tabId, reason) {
     return { empty: true, counts: { segments: 0, chat: 0, participants: 0 } };
   }
   const r = await endSessionById(t.sessionId, reason);
-  if (r && r.error) return null;
+  if (r && r.error) return r;
   if (r && r.meetingId) {
     const { appOrigin } = await getSettings();
     chrome.notifications.create(`cn-done-${t.sessionId}`, {
@@ -331,6 +463,8 @@ async function persistTabs() {
       activeSpeaker: t.activeSpeaker,
       micMuted: t.micMuted,
       recorderTabId: t.recorderTabId,
+      recorderLaunch: t.recorderLaunch,
+      captureRequested: t.captureRequested,
     }));
     await chrome.storage.session.set({ liveTabs: dump });
   } catch (e) { /* storage chưa sẵn — bỏ qua */ }
@@ -355,6 +489,8 @@ async function rehydrateTabs() {
         captions: [],
         audioState: d.audioState || null,
         recorderTabId: d.recorderTabId,
+        recorderLaunch: d.recorderLaunch,
+        captureRequested: d.captureRequested,
         speakerStatus: d.speakerStatus || {},
         rosterCount: Number.isFinite(d.rosterCount) ? d.rosterCount : undefined,
         activeSpeaker: d.activeSpeaker || "",
@@ -365,7 +501,7 @@ async function rehydrateTabs() {
     }
   } catch (e) { /* bỏ qua */ }
 }
-rehydrateTabs();
+const tabsReady = rehydrateTabs();
 
 // Dựng entry nhẹ từ sessionId mà tab gửi kèm — dùng khi map RAM mất entry
 // sau service worker restart. Trước đây CN_EVENTS rớt im lặng ở kiểm tra
@@ -554,14 +690,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false, reason: r.error || "api_failed", status: r.status });
           return;
         }
-        // Bấm tay = có user gesture → activeTab có hiệu lực: luôn thử lại audio
-        // khi chưa khỏe (auto lúc mở tab không gesture nên getMediaStreamId chết
-        // với lỗi invocation, và nhánh session-tồn-tại trước đây bỏ qua audio).
         const t = tabs.get(msg.tabId);
-        if (t && !isAudioHealthy(t)) {
-          try {
-            await startAudioCapture(msg.tabId, r.sessionId, t.provider || msg.provider);
-          } catch (e) { /* audioState đã ghi lý do — popup hiện */ }
+        try {
+          await startAudioCapture(msg.tabId, t);
+        } catch (error) {
+          setAudioState(msg.tabId, { state: "capture_failed", detail: error.message });
+          await persistTabs();
+          sendResponse({ ok: false, reason: "capture_failed" });
+          return;
         }
         sendResponse({ ok: true, sessionId: r.sessionId, reused: !!r.reused });
       } catch (e) {
@@ -571,20 +707,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg?.type === "CN_MANUAL_END" && msg.tabId) {
-    // Tab phụ: chỉ dừng thu của nó, giữ nguyên session.
-    const extra = tabs.get(msg.tabId);
-    if (extra && extra.extraTab) {
-      stopExtraTab(msg.tabId).then(sendResponse).catch(() => sendResponse({ ok: false, reason: "error" }));
-      return true;
-    }
-    endSession(msg.tabId, "bấm tay").then((r) => {
-      if (r && !r.error) sendResponse({ ok: true, ...r });
-      else {
-        // Không có phiên nào cho tab này (vd SW restart mà chưa kịp gắn lại,
-        // hoặc phiên đã end trước đó).
-        sendResponse({ ok: false, reason: "no_session" });
-      }
-    });
+    tabsReady.then(async () => {
+      const target = tabs.has(msg.tabId) ? msg.tabId
+        : [...tabs].find(([, tab]) => tab.recorderTabId === msg.tabId)?.[0];
+      if (tabs.get(target)?.extraTab) return stopExtraTab(target);
+      const result = await endSession(target, "bấm tay");
+      return result && !result.error
+        ? { ok: true, ...result }
+        : { ok: false, reason: result?.error || "no_session" };
+    }).then(sendResponse).catch(() => sendResponse({ ok: false, reason: "error" }));
     return true;
   }
   // Kết thúc 1 session theo id (dọn được cả phiên mồ côi trong popup "kết thúc tất cả").
@@ -636,7 +767,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg?.type === "CN_GET_STATE") {
-    Promise.all([getSettings(), getAuth()]).then(([settings, auth]) => {
+    Promise.all([getSettings(), getAuth(), tabsReady]).then(([settings, auth]) => {
       sendResponse({
         codeVersion: CODE_VERSION,
         consent: settings.consent,
@@ -654,6 +785,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           lastFlush: t.lastFlush || null,
           // Trạng thái thu audio realtime (offscreen báo về).
           audioState: t.audioState || null,
+          captureRequested: Boolean(t.captureRequested),
+          recorderTabId: t.recorderTabId,
           speakerStatus: t.speakerStatus || {},
           rosterCount: Number.isFinite(t.rosterCount) ? t.rosterCount : (t.participants || []).length,
           activeSpeaker: t.activeSpeaker || "",
@@ -757,17 +890,6 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
   injectedAt.delete(tabId);
-});
-
-// Tab bắt đầu phát tiếng mà audio chưa chạy tốt (chết lúc tab câm) →
-// tự thử lại thu audio, khỏi bắt user bấm tay.
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.audible !== true) return;
-  const t = tabs.get(tabId);
-  if (!t || !t.sessionId) return;
-  const st = t.audioState && t.audioState.state;
-  if (st === "web_recording" || st === "capturing" || st === "ws_open" || st === "transcribing" || st === "starting" || st === "ws_connecting" || st === "ws_retrying") return;
-  startAudioCapture(tabId, t.sessionId, t.provider).catch(() => {});
 });
 
 chrome.alarms.create("cn-sweep", { periodInMinutes: 1 });

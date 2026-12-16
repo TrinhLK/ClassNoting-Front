@@ -52,8 +52,10 @@
     } catch (e) { /* background chưa sẵn sàng */ }
   }
 
+  let sendingEvents;
   function flush() {
-    if (!sessionId || eventQueue.length === 0) return;
+    if (sendingEvents) return sendingEvents;
+    if (!sessionId || eventQueue.length === 0) return Promise.resolve(true);
     const batch = eventQueue.splice(0, 100);
     // Nhóm theo kind để khớp API /api/extension/events.
     const byKind = {};
@@ -71,7 +73,14 @@
     });
     // Gửi kèm sessionId để background nhận diện phiên ngay cả khi map RAM
     // mất entry sau service worker restart (trước đây rớt im lặng ở tabs.has).
-    send({ type: "CN_EVENTS", events, sessionId: sessionId || undefined });
+    sendingEvents = chrome.runtime.sendMessage({ type: "CN_EVENTS", events, sessionId })
+      .catch(() => null)
+      .then((result) => {
+        if (!result?.ok) eventQueue.unshift(...batch);
+        return Boolean(result?.ok);
+      })
+      .finally(() => { sendingEvents = null; });
+    return sendingEvents;
   }
   setInterval(flush, 2000);
 
@@ -291,8 +300,15 @@
     }
     if (msg?.type === "CN_STOP") {
       pollRoster();
+      pollChatBlocks();
       running = false;
-      flush();
+      (async () => {
+        while (sendingEvents || eventQueue.length) {
+          if (!await flush()) return sendResponse({ ok: false });
+        }
+        sendResponse({ ok: true });
+      })();
+      return true;
     }
     // Chẩn đoán DOM theo yêu cầu popup (đồng bộ — không cần return true).
     if (msg?.type === "CN_DIAG") {

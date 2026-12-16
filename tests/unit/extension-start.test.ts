@@ -10,7 +10,7 @@ it('uses the new host for API calls even when synced settings still point to Ver
   const syncSettings = { appOrigin: 'https://smart-noting.vercel.app/', autoStart: false, consent: true };
   const fetch = vi.fn().mockResolvedValue({ ok: true });
   const { getSettings, apiFetch } = vm.runInNewContext(
-    origin + background.slice(background.indexOf('async function getSettings('), background.indexOf('// Kết thúc 1 session')) +
+    origin + background.slice(background.indexOf('async function getSettings('), background.indexOf('// Treat concurrent Stop requests')) +
       '\n;({ getSettings, apiFetch })',
     { URL, fetch, chrome: {
       runtime: { getManifest: () => manifest },
@@ -30,38 +30,114 @@ it('uses the new host for API calls even when synced settings still point to Ver
   await expect(getSettings()).resolves.toMatchObject({ appOrigin: 'https://noting.io.vn' });
 });
 
-it('manual start without a provider uses the API provider so Meet mic gating stays enabled', async () => {
+
+function setupRecorder() {
   const code = readFileSync(path.resolve('extension/src/background.js'), 'utf8');
-  const startAudioCapture = vi.fn().mockResolvedValue(undefined);
-  const tabs = new Map();
-  const create = vm.runInNewContext(
-    code.slice(code.indexOf('async function tryEnsureSession('), code.indexOf('async function ensureSession(')) + '\ntryEnsureSession',
+  const origin = readFileSync(path.resolve('extension/src/app-origin.js'), 'utf8').replace(/^export /gm, '');
+  const messages = { addListener: vi.fn() };
+  const connections = { addListener: vi.fn() };
+  const fetch = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () => url.endsWith('/session')
+      ? { sessionId: 'session-a', provider: 'meet', startedAt: 1000 }
+      : { ok: true, meetingId: 'ext_session-a' },
+  }));
+  const createTab = vi.fn(async (_options: { url: string }) => ({ id: 42 }));
+  const getMediaStreamId = vi.fn(async () => 'tab-stream');
+  const store = { idToken: 'test-token', liveTabs: [] };
+  vm.runInNewContext(
+    origin + code.replace(/^import .*;$/gm, ''),
     {
-      getSettings: async () => ({autoStart:false, consent:false}),
-      getAuth: async () => ({uid:'u'}), tabs,
-      apiFetch: async () => ({ok:true, json:async () => ({sessionId:'s', provider:'meet', startedAt:1000})}),
-      persistTabs: vi.fn(), setBadge: vi.fn(), pushSession: vi.fn(), startAudioCapture,
+      URL, URLSearchParams, TextEncoder, crypto, fetch, setTimeout, clearTimeout, setInterval: vi.fn(),
+      chrome: {
+        runtime: { id: 'a'.repeat(32), getManifest: () => ({ version: '0.6.0' }),
+          onMessage: messages, onMessageExternal: { addListener: vi.fn() }, onConnectExternal: connections },
+        storage: {
+          sync: { get: async () => ({ autoStart: true, consent: true }) },
+          session: { get: async () => store, set: async (data: object) => Object.assign(store, data) },
+        },
+        tabs: {
+          create: createTab, update: vi.fn(async () => ({ id: 42 })),
+          get: async (id: number) => id === 9 ? { id, url: 'https://meet.google.com/abc-defg-hij' } : { id },
+          sendMessage: vi.fn(async () => ({ ok: true })),
+          onRemoved: { addListener: vi.fn() }, onUpdated: { addListener: vi.fn() },
+        },
+        notifications: { create: vi.fn(async () => 'notification') },
+        action: { setBadgeText: vi.fn(async () => {}), setBadgeBackgroundColor: vi.fn(async () => {}) },
+        alarms: { create: vi.fn(), onAlarm: { addListener: vi.fn() } },
+        tabCapture: { getMediaStreamId },
+      },
     },
   );
-  await expect(create(9, {url:'https://meet.google.com/abc-defg-hij'}, {manual:true})).resolves.toMatchObject({sessionId:'s'});
-  expect(startAudioCapture).toHaveBeenCalledWith(9, 's', 'meet');
-  expect(tabs.get(9).provider).toBe('meet');
+
+  const send = (request: object, sender: object = {}) => new Promise((resolve) => {
+    messages.addListener.mock.calls[0][0](request, sender, resolve);
+  });
+  const connect = (id = 42) => {
+    const launchUrl = new URL(createTab.mock.calls[0][0].url);
+    const postMessage = vi.fn();
+    const onMessage = { addListener: vi.fn() };
+    connections.addListener.mock.calls[0][0]({
+      name: 'classnoting-recorder',
+      sender: { tab: { id }, frameId: 0, url: launchUrl.href },
+      postMessage, onMessage, onDisconnect: { addListener: vi.fn() },
+    });
+    const fromRecorder = (message: object) => onMessage.addListener.mock.calls[0][0](message);
+    fromRecorder({ type: 'hello', sessionId: 'session-a', launch: launchUrl.searchParams.get('recorderLaunch') });
+    return { postMessage, fromRecorder, launchUrl };
+  };
+  return { send, connect, fetch, createTab, getMediaStreamId };
+}
+
+it('starts the selected Meet tab only after a manual click and the linked recorder is ready', async () => {
+  const { send, connect, createTab, getMediaStreamId } = setupRecorder();
+  await expect(send({ type: 'CN_MEETING_STATE', url: 'https://meet.google.com/abc-defg-hij' }, { tab: { id: 9 } }))
+    .resolves.toEqual({ sessionId: 'session-a' });
+  expect(createTab).not.toHaveBeenCalled();
+
+  await Promise.all([
+    send({ type: 'CN_MANUAL_START', tabId: 9 }),
+    send({ type: 'CN_MANUAL_START', tabId: 9 }),
+  ]);
+  expect(createTab).toHaveBeenCalledOnce();
+  expect(getMediaStreamId).not.toHaveBeenCalled();
+
+  const wrongTab = connect(41);
+  wrongTab.fromRecorder({ type: 'ready' });
+  const recorder = connect();
+  expect(recorder.launchUrl.searchParams.get('extensionSessionId')).toBe('session-a');
+  expect(recorder.launchUrl.searchParams.get('recorderExtension')).toBe('a'.repeat(32));
+  await vi.waitFor(() => expect(recorder.postMessage).toHaveBeenCalledWith({ type: 'connected' }));
+  expect(wrongTab.postMessage).not.toHaveBeenCalled();
+  recorder.fromRecorder({ type: 'ready' });
+  recorder.fromRecorder({ type: 'ready' });
+  await vi.waitFor(() => expect(recorder.postMessage).toHaveBeenCalledWith({ type: 'capture', streamId: 'tab-stream' }));
+  expect(getMediaStreamId).toHaveBeenCalledExactlyOnceWith({ targetTabId: 9, consumerTabId: 42 });
 });
 
-it('opens the web tab recorder for the same metadata session and reuses its tab', async () => {
-  const code = readFileSync(path.resolve('extension/src/background.js'), 'utf8');
-  const tabs = new Map([[9, { sessionId: 'session-a' }]]);
-  const createTab = vi.fn(async () => ({ id: 42 }));
-  const updateTab = vi.fn();
-  const create = vm.runInNewContext(
-    code.slice(code.indexOf('async function startAudioCapture('), code.indexOf('\nasync function stopAudioCapture')) + '\nstartAudioCapture',
-    { tabs, URLSearchParams, getSettings: async () => ({appOrigin:'https://noting.io.vn'}), setAudioState: vi.fn(), persistTabs: vi.fn(),
-      chrome: { tabs: { create: createTab, get: async () => ({id:42}), update: updateTab } },
-    },
-  );
-  await create(9, 'session-a');
-  expect(createTab).toHaveBeenCalledWith({url:'https://noting.io.vn/live?extensionSessionId=session-a&capture=tab'});
-  await create(9, 'session-a');
-  expect(createTab).toHaveBeenCalledOnce();
-  expect(updateTab).toHaveBeenCalledWith(42, {active:true});
+it('acknowledges Stop from either tab only after the linked recorder saves, and allows retry', async () => {
+  const { send, connect, fetch } = setupRecorder();
+  await send({ type: 'CN_MANUAL_START', tabId: 9 });
+  const recorder = connect();
+  await vi.waitFor(() => expect(recorder.postMessage).toHaveBeenCalledWith({ type: 'connected' }));
+  recorder.fromRecorder({ type: 'ready' });
+  await vi.waitFor(() => expect(recorder.postMessage).toHaveBeenCalledWith({ type: 'capture', streamId: 'tab-stream' }));
+  recorder.fromRecorder({ type: 'started' });
+  await send({ type: 'CN_EVENTS', sessionId: 'session-a', events: [{ kind: 'chat', messages: [{ text: 'last comment' }] }] },
+    { tab: { id: 9 } });
+
+  const first = send({ type: 'CN_MANUAL_END', tabId: 42 });
+  await vi.waitFor(() => expect(recorder.postMessage).toHaveBeenCalledWith({ type: 'stop' }));
+  expect(fetch.mock.calls.map(([url]) => url)).toContain('https://noting.io.vn/api/extension/events');
+  recorder.fromRecorder({ type: 'save_failed' });
+  await expect(first).resolves.toEqual({ ok: false, reason: 'audio_pending' });
+
+  const second = send({ type: 'CN_MANUAL_END', tabId: 9 });
+  const duplicate = send({ type: 'CN_MANUAL_END', tabId: 42 });
+  await vi.waitFor(() => expect(recorder.postMessage.mock.calls.filter(([msg]) => msg.type === 'stop')).toHaveLength(2));
+  recorder.fromRecorder({ type: 'saved', meetingId: 'ext_session-a' });
+  await expect(second).resolves.toEqual({ ok: true, meetingId: 'ext_session-a' });
+  await expect(duplicate).resolves.toEqual({ ok: true, meetingId: 'ext_session-a' });
+  expect(recorder.postMessage).toHaveBeenCalledWith({ type: 'finished', meetingId: 'ext_session-a' });
+  expect(fetch.mock.calls.map(([url]) => url)).not.toContain('https://noting.io.vn/api/extension/end');
 });

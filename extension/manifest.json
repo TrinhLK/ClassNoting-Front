@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "EzNoting",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "homepage_url": "https://noting.io.vn/extension",
   "description": "Thu thập người tham gia và chat Google Meet, mở ghi âm tab và STT realtime trên EzNoting.",
   "minimum_chrome_version": "116",
   "permissions": [
     "activeTab",
+    "tabCapture",
     "storage",
     "notifications",
     "alarms",

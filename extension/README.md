@@ -14,8 +14,7 @@ thu roster + chat + captions + audio tab, gán tên người nói thật bằng
 4. Đăng nhập EzNoting trong cùng profile Chrome, tải lại web để chuyển token
    sang extension (refresh mỗi 50 phút). Nếu cần đổi địa chỉ app, dùng Cài đặt nâng cao.
 5. Trong tab Meet, bật CC, mở People/Chat, mở popup → **Bắt đầu tab này**.
-   Chỉ bật tự động ghi riêng nếu bạn muốn các phòng sau tự bắt đầu.
-   Cấp quyền micro trong Cài đặt nâng cao nếu muốn thu cả giọng của mình.
+   Tùy chọn tự động đồng bộ bắt đầu thu thông tin khi bạn vào phòng Meet.
 
 ## 2. Firestore rules (bắt buộc — rules quản lý trên Firebase Console)
 
@@ -39,11 +38,11 @@ match /meeting_bots/{botId} {
    session (`POST /api/extension/session`) → badge `REC`.
 2. Content script scrape roster (5s), chat + captions (MutationObserver),
    active-speaker (500ms) → batch 2s → `POST /api/extension/events`.
-3. Offscreen document thu audio tab → WS `wss://asr-live.noting.io.vn`
-   (param `client=extension&session=...`, server cũ bỏ qua) → segment final
-   fusion tên → `POST .../events` loại `transcript`.
-4. Đóng tab / mất tín hiệu 2 phút / bấm "Kết thúc" → `POST /api/extension/end`
-   → dựng `Meeting` (segments + speakers + chat + `chatStats`) → mở từ dashboard.
+3. Bấm **Bắt đầu tab này** để mở trang ghi âm EzNoting và tự động thu âm thanh
+   của tab Meet. Trang ghi âm gửi audio cho STT và giữ bản ghi để lưu.
+4. Bấm **Kết thúc & kết xuất** hoặc **Dừng & Lưu** trên web. Extension đồng bộ
+   lượt chat và điểm danh cuối, rồi trang ghi âm lưu audio và transcript vào
+   cùng phiên qua `POST /api/extension/recording`.
 
 ## 4. Họp Meet Workspace/Edu khóa guest
 
@@ -75,8 +74,8 @@ Họp mở: để trống để bot vào như khách.
 ## 6. Giới hạn đã biết
 
 - Chỉ phủ **Google Meet trên trình duyệt Chrome** (Zoom/MS Teams đã loại khỏi sản phẩm).
-- `chrome.tabCapture.getMediaStreamId` có thể đòi tab đang audible / user gesture:
-  nếu auto-start thất bại, badge `!` hiện và user bấm **"Bắt đầu tab này"** trong popup.
+- Chrome cấp quyền thu âm tab sau khi người dùng bấm **Bắt đầu tab này**.
+  Luồng này thu âm thanh phát từ tab Meet. Chế độ Mic + Tab Audio trên web hỗ trợ thêm mic.
 - Selector DOM của Meet đổi theo thời gian: `platforms.js` nhiều lớp
   fallback + heartbeat báo `chatPanel/captionPanel/rosterCount` để phát hiện sớm.
 - Captions tắt → tên người nói kém chính xác hơn (còn active-speaker + nối prev);
