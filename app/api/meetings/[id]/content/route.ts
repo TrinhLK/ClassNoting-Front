@@ -5,15 +5,49 @@ import { loadMeetingContent, saveMeetingContent } from "@/app/lib/meeting-conten
 import { getMinuteBalance } from "@/app/lib/minute-account";
 import type { Meeting } from "@/app/lib/db";
 import { MEETING_STATUS } from "@/app/lib/constants";
+import { getExtSession, loadExtActivity } from "@/app/lib/ext-sessions";
+import { meetingExtensionSessionId } from "@/app/lib/meeting-extension";
+import { participantKey } from "@/app/lib/attendance";
+import { unionById } from "@/app/lib/meeting-merge";
+import { computeChatStats } from "@/app/lib/chat-stats";
 
 type Context = { params: Promise<{ id: string }> };
+
+async function readOwnerActivity(meeting: Meeting) {
+  const stored = {
+    participants: meeting.participants,
+    chatMessages: meeting.chatMessages,
+    attendanceObservations: meeting.attendanceObservations ?? [],
+    chatStats: meeting.chatStats,
+  };
+  const sessionId = meetingExtensionSessionId(meeting);
+  if (!sessionId) return stored;
+  try {
+    const session = await getExtSession(sessionId);
+    if (!session || session.ownerUid !== meeting.userId) return stored;
+    const history = await loadExtActivity(session);
+    const participants = [...new Map(
+      [...history.participants, ...(stored.participants ?? [])].map(person => [participantKey(person), person]),
+    ).values()];
+    const chatMessages = unionById(stored.chatMessages ?? [], history.chatMessages)
+      .sort((a, b) => a.timestamp - b.timestamp);
+    const attendanceObservations = unionById(stored.attendanceObservations, history.attendanceObservations)
+      .sort((a, b) => a.at - b.at);
+    return { participants, chatMessages, attendanceObservations, chatStats: computeChatStats(chatMessages, participants) };
+  } catch (error) {
+    console.warn("[meeting/content] Cannot load linked extension activity", sessionId, error);
+    return stored;
+  }
+}
+
 export async function GET(req: Request, ctx: Context) {
   const { id } = await ctx.params;
   const snap = await getAdminDb().collection("meetings").doc(id).get();
   const meeting = snap.data() as Meeting | undefined;
   if (!meeting) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const shareToken = new URL(req.url).searchParams.get("shareToken");
-  if (!shareToken || shareToken !== meeting.shareToken) {
+  const isShared = Boolean(shareToken && shareToken === meeting.shareToken);
+  if (!isShared) {
     const auth = await verifyExtensionAuth(req);
     if (auth instanceof NextResponse) return auth;
     if (auth.uid !== meeting.userId) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -21,8 +55,12 @@ export async function GET(req: Request, ctx: Context) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
   const full = await loadMeetingContent(meeting);
-  // Shared callers only need content, never internal job IDs or owner metadata.
-  return NextResponse.json({ participants: full.participants, segments: full.segments, chatMessages: full.chatMessages, speakers: full.speakers, ...(!shareToken ? {attendanceObservations: full.attendanceObservations || []} : {}) });
+  const activity = isShared
+    ? { participants: full.participants, chatMessages: full.chatMessages }
+    : await readOwnerActivity(full);
+  return NextResponse.json({ segments: full.segments, speakers: full.speakers, ...activity }, {
+    headers: { "Cache-Control": "no-store" },
+  });
 }
 export async function PUT(req: Request, ctx: Context) {
   const auth = await verifyExtensionAuth(req);

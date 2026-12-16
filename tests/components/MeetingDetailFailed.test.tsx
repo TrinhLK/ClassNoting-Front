@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockMeeting } from "@/tests/helpers/fixtures";
@@ -19,18 +20,21 @@ vi.mock("@/app/context/GlobalUIProvider", () => ({
 
 vi.mock("@/app/hooks/useMinuteBalance", () => ({ useMinuteBalance: () => null }));
 vi.mock("@/app/hooks/useMeetingDetail", () => ({
-  useMeetingDetail: (initialMeeting: { id: string }) => ({
-    meeting: initialMeeting,
-    setMeeting: vi.fn(),
-    showTemplateModal: false,
-    setShowTemplateModal: vi.fn(),
-    activeTab: "transcript",
-    setActiveTab: vi.fn(),
-    filteredSpeakerId: null,
-    setFilteredSpeakerId: vi.fn(),
-    handleShare: vi.fn(),
-    handleSummarizeRequest: vi.fn(),
-  }),
+  useMeetingDetail: (initialMeeting: { id: string }) => {
+    const [activeTab, setActiveTab] = useState("transcript");
+    return {
+      meeting: initialMeeting,
+      setMeeting: vi.fn(),
+      showTemplateModal: false,
+      setShowTemplateModal: vi.fn(),
+      activeTab,
+      setActiveTab,
+      filteredSpeakerId: null,
+      setFilteredSpeakerId: vi.fn(),
+      handleShare: vi.fn(),
+      handleSummarizeRequest: vi.fn(),
+    };
+  },
 }));
 
 vi.mock("@/app/hooks/useAudioPlayer", () => ({
@@ -67,9 +71,7 @@ vi.mock("@/app/lib/db", async (importOriginal) => {
 vi.mock("@/app/components/Meeting/Header", () => ({ default: () => <div data-testid="meeting-header" /> }));
 vi.mock("@/app/components/Meeting/AudioPlayer", () => ({ default: () => <div data-testid="meeting-audio" /> }));
 vi.mock("@/app/components/Meeting/SummaryPanel", () => ({ default: () => <div data-testid="summary-panel" /> }));
-vi.mock("@/app/components/Meeting/TabSwitcher", () => ({ default: () => <div data-testid="tab-switcher" /> }));
 vi.mock("@/app/components/Meeting/SpeakerFilter", () => ({ default: () => <div data-testid="speaker-filter" /> }));
-vi.mock("@/app/components/Meeting/ChatPanel", () => ({ default: () => <div data-testid="chat-panel" /> }));
 vi.mock("@/app/components/Meeting/RefinementControl", () => ({ default: () => <div data-testid="refinement" /> }));
 vi.mock("@/app/components/TranscriptRow", () => ({ default: () => <div data-testid="transcript-row" /> }));
 vi.mock("@/app/components/TemplateManagerModal", () => ({ default: () => null }));
@@ -84,6 +86,25 @@ const baseProps = {
 beforeEach(() => {
   window.localStorage.clear();
   vi.clearAllMocks();
+});
+
+it("shows the saved chat and the 42-person roster on both sets of tabs", async () => {
+  const user = userEvent.setup();
+  const participants = Array.from({ length: 42 }, (_, i) => ({ id: `p${i}`, name: `Người ${i + 1}` }));
+  const meeting = mockMeeting({
+    source: "extension",
+    participants,
+    chatMessages: [{ id: "c1", sender: "An", text: "Câu hỏi cuối cuộc họp", timestamp: Date.now() }],
+  });
+  render(<MeetingDetailState meeting={meeting} {...baseProps} />);
+  const chats = screen.getAllByRole("button", { name: "Bình luận (1)" });
+  const rosters = screen.getAllByRole("button", { name: "Người tham gia (42)" });
+  expect(chats).toHaveLength(2);
+  expect(rosters).toHaveLength(2);
+  await user.click(chats[0]);
+  expect(screen.getByText("Câu hỏi cuối cuộc họp")).toBeTruthy();
+  await user.click(rosters[0]);
+  expect(screen.getByRole("rowheader", { name: "Người 42" })).toBeTruthy();
 });
 
 describe("MeetingDetailState failed banner + restore", () => {

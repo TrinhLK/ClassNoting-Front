@@ -6,7 +6,9 @@ import { resolveAudioUrl } from "@/app/lib/utils/audio";
 import { useSummarize } from "@/app/hooks/useSummarize";
 import MeetingDetailState from "@/app/components/MeetingDetailState";
 import { doc, onSnapshot } from "firebase/firestore";
-import { db } from "@/app/lib/firebase";
+import { auth, db } from "@/app/lib/firebase";
+import { meetingExtensionSessionId } from "@/app/lib/meeting-extension";
+import { loadExtensionActivity } from "@/app/lib/extension-recording-client";
 
 export default function MeetingDetailPage() {
   const params = useParams();
@@ -44,7 +46,18 @@ export default function MeetingDetailPage() {
           try {
             const { getDraftFull } = await import("@/app/lib/indexedDB");
             const draft = await getDraftFull(meetingId);
-            if (draft) data = draft.meta;
+            if (draft) {
+              data = draft.meta;
+              const sessionId = meetingExtensionSessionId(data);
+              if (sessionId && auth.currentUser?.uid === data.userId) {
+                try {
+                  const activity = await loadExtensionActivity(sessionId, await auth.currentUser.getIdToken());
+                  data = { ...data, ...activity };
+                } catch (error) {
+                  console.warn("Không thể tải hoạt động Meet của bản nháp", error);
+                }
+              }
+            }
           } catch (e) {
             console.error("IndexedDB fallback failed:", e);
           }

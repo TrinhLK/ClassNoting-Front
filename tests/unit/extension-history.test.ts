@@ -3,10 +3,39 @@ import { memoryFirestore } from "@/tests/helpers/admin-firestore";
 const store = new Map<string, any>();
 const db = memoryFirestore(store);
 vi.mock("@/app/lib/firebase-admin", () => ({ getAdminDb: () => db }));
+vi.mock("@/app/lib/extension-auth", () => ({ verifyExtensionAuth: async () => ({ uid: "u" }) }));
+vi.mock("@/app/lib/minute-account", () => ({ getMinuteBalance: async () => ({ canUsePremium: true }) }));
 import { createExtSession, patchExtSession, loadExtHistory, getExtSession } from "@/app/lib/ext-sessions";
 import { saveMeetingContent, loadMeetingContent } from "@/app/lib/meeting-content";
 import { mockMeeting, mockSegment } from "@/tests/helpers/fixtures";
+import { GET as readMeetingContent } from "@/app/api/meetings/[id]/content/route";
+import { finalizeExtSession } from "@/app/lib/ext-finalize";
 beforeEach(() => store.clear());
+
+it("saves a 56-minute web recording into the existing Meet report with 42 participants and all chat", async () => {
+  const session = await createExtSession({ ownerUid: "u", provider: "meet", meetingUrl: "x", title: "Họp Meet" });
+  const participants = Array.from({ length: 42 }, (_, i) => ({ id: `p${i}`, name: `Người ${i + 1} ${"x".repeat(100)}` }));
+  const observations = Array.from({ length: 180 }, (_, i) => ({
+    id: `a${i}`, at: session.startedAt + i * 5000, complete: true, participants,
+  }));
+  const chatMessages = [{ id: "chat1", sender: "An", text: "Bình luận", timestamp: session.startedAt }];
+  await patchExtSession(session.id, { chatMessages, attendanceObservations: observations });
+  const initial = await finalizeExtSession((await getExtSession(session.id))!, "u");
+  expect(initial.meetingId).toBe(`ext_${session.id}`);
+  const metaRef = `meetings/${initial.meetingId}`;
+  expect(store.get(metaRef)).toMatchObject({ contentPaged: true, duration: 0 });
+  const recording = {
+    title: "Cuộc họp trực tiếp 16/12/2026", createdAt: session.startedAt + 2000, duration: 3410,
+    audioUrl: "https://storage.googleapis.com/bucket/users/u/uploads/meeting.webm",
+    segments: [mockSegment({ id: "web-1", text: "Nội dung ghi âm" })], speakers: [], summary: "Tóm tắt đã tạo",
+  };
+  const ended = (await getExtSession(session.id))!;
+  await Promise.all([finalizeExtSession(ended, "u", recording), finalizeExtSession(ended, "u")]);
+  const saved = await loadMeetingContent(store.get(metaRef));
+  expect(saved).toMatchObject({ ...recording, participants, chatMessages, contentPaged: true, status: "completed" });
+  expect(saved.attendanceObservations).toHaveLength(180);
+  expect([...store.keys()].filter(key => /^meetings\/[^/]+$/.test(key))).toEqual([metaRef]);
+});
 
 describe("durable meeting history", () => {
   it("keeps all chat after the live preview cap and deduplicates retries", async () => {
@@ -35,6 +64,38 @@ describe("durable meeting history", () => {
     expect(Buffer.byteLength(JSON.stringify(stored))).toBeLessThan(700000);
     expect((await loadMeetingContent(stored)).segments).toHaveLength(550);
   });
+});
+
+it("recovers the owner's 42-person roster and chat on an already saved extension recording", async () => {
+  const session = await createExtSession({ ownerUid: "u", provider: "meet", meetingUrl: "x", title: "Meet" });
+  const participants = Array.from({ length: 42 }, (_, i) => ({ id: `p${i}`, name: `Người ${i + 1}` }));
+  const chatMessage = { id: "c1", sender: "An", text: "Bình luận đã ghi", timestamp: 10 };
+  await patchExtSession(session.id, {
+    chatMessages: [chatMessage],
+    attendanceObservations: [{ id: "a1", at: 5, complete: true, participants }],
+  });
+  const meeting = mockMeeting({ id: `ext_${session.id}`, userId: "u", source: "extension", shareToken: "share" });
+  await saveMeetingContent(meeting);
+  const context = { params: Promise.resolve({ id: meeting.id }) };
+  const owner = await readMeetingContent(new Request("https://noting.io.vn/content"), context);
+  expect(owner.status).toBe(200);
+  expect(await owner.json()).toMatchObject({
+    participants, chatMessages: [chatMessage], attendanceObservations: [{ id: "a1" }],
+    chatStats: { totalMessages: 1 },
+  });
+  const shared = await readMeetingContent(new Request("https://noting.io.vn/content?shareToken=share"), context);
+  expect(await shared.json()).not.toHaveProperty("attendanceObservations");
+  await saveMeetingContent({ ...meeting, id: "unrelated", extensionSessionId: session.id, userId: "other" });
+  const foreign = await readMeetingContent(new Request("https://noting.io.vn/content"), { params: Promise.resolve({ id: "unrelated" }) });
+  expect(foreign.status).toBe(403);
+  const linkedToForeignSession = mockMeeting({ id: "wrong-link", userId: "u",
+    extensionSessionId: (await createExtSession({ ownerUid: "other", provider: "meet", meetingUrl: "x", title: "Private" })).id });
+  await patchExtSession(linkedToForeignSession.extensionSessionId!, { chatMessages: [chatMessage] });
+  await saveMeetingContent(linkedToForeignSession);
+  const wrong = await readMeetingContent(new Request("https://noting.io.vn/content"), {
+    params: Promise.resolve({ id: linkedToForeignSession.id }),
+  });
+  expect(await wrong.json()).not.toHaveProperty("chatMessages");
 });
 
 it("persists all attendance snapshots through retries, preview bounds and meeting pages", async () => {

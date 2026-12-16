@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import type { Meeting } from "../lib/db";
+import { meetingExtensionSessionId } from "../lib/meeting-extension";
 
 export function useDashboardMeetings(uid: string | undefined, refreshSignal: number, onDrafts: (count: number) => void) {
   const [meetings, setMeetings] = useState<Meeting[]>([]);
@@ -14,8 +15,15 @@ export function useDashboardMeetings(uid: string | undefined, refreshSignal: num
   const notify = useRef(onDrafts);
   notify.current = onDrafts;
   const publish = useCallback(() => {
-    const items = new Map(drafts.current.map(m => [m.id, m]));
-    for (const meeting of cloud.current) items.set(meeting.id, meeting);
+    const savedAudio = new Set(cloud.current.filter(m => !m.isDeleted && m.audioUrl).map(m => m.audioUrl));
+    const pendingDrafts = drafts.current.filter(m => !m.audioUrl || !savedAudio.has(m.audioUrl));
+    const linkedDrafts = new Set(pendingDrafts.map(meetingExtensionSessionId).filter(Boolean));
+    const items = new Map(pendingDrafts.map(m => [m.id, m]));
+    for (const meeting of cloud.current) {
+      if (!meeting.isDeleted && !meeting.audioUrl && !meeting.duration && !meeting.segments?.length
+        && linkedDrafts.has(meetingExtensionSessionId(meeting))) continue;
+      items.set(meeting.id, meeting);
+    }
     setMeetings([...items.values()].filter(m => !m.isMinuteOnly || m.isDeleted).sort((a, b) => b.createdAt - a.createdAt));
   }, []);
 

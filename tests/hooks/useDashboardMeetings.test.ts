@@ -36,6 +36,17 @@ it("deduplicates cloud meetings and local drafts", async () => {
   await waitFor(() => expect(m.drafts).toHaveBeenCalled());
   expect(result.current.meetings).toHaveLength(1);
 });
+it("shows one entry for a linked draft and its Meet activity, then replaces it when the audio is saved", async () => {
+  const audioUrl = "https://storage.example/recording.webm";
+  const draft = mockMeeting({ id: "local-draft", status: "draft", extensionSessionId: "same-session", audioUrl });
+  const activity = mockMeeting({ id: "ext_same-session", extensionSessionId: "same-session", duration: 0, segments: [] });
+  m.drafts.mockResolvedValue([draft]);
+  const { result } = renderHook(() => useDashboardMeetings("u1", 0, vi.fn()));
+  act(() => m.callback({ docs: [{ id: activity.id, data: () => activity }] }));
+  await waitFor(() => expect(result.current.meetings.map(m => m.id)).toEqual([draft.id]));
+  act(() => m.callback({ docs: [{ id: activity.id, data: () => ({ ...activity, audioUrl, duration: 3410 }) }] }));
+  expect(result.current.meetings.map(m => m.id)).toEqual([activity.id]);
+});
 it("clears data and ignores old snapshots when switching accounts", async () => {
   const { result, rerender } = renderHook(({ uid }) => useDashboardMeetings(uid, 0, vi.fn()), { initialProps: { uid: "u1" } });
   const oldCallback = m.callback;

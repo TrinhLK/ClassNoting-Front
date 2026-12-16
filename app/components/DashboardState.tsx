@@ -21,6 +21,9 @@ import StatsCards from "./Dashboard/StatsCards";
 import QuickStartGuide from "./Dashboard/QuickStartGuide";
 import MeetingListView from "./Dashboard/MeetingListView";
 import { MEETING_STATUS } from "../lib/constants";
+import { meetingExtensionSessionId } from "../lib/meeting-extension";
+import { saveExtensionRecording } from "../lib/extension-recording-client";
+import Modal from "./ui/Modal";
 type DashboardTab = "all" | "trash";
 
 const generateUniqueLiveTitle = (
@@ -72,6 +75,7 @@ export default function DashboardState({
   const searchParams = useSearchParams();
   const router = useRouter();
   const [isFinalizing, setIsFinalizing] = useState<string | null>(null);
+  const [draftToLink, setDraftToLink] = useState<Meeting | null>(null);
   const currentTab = (searchParams.get("tab") === "trash" ? "trash" : "all") as DashboardTab;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const meetingListRef = useRef<HTMLElement>(null);
@@ -159,34 +163,47 @@ export default function DashboardState({
     }
   }, [meetings, confirm, toast, loadMeetings]);
 
-  const handleFinalizeDraft = useCallback(async (m: Meeting) => {
+  const saveDraft = useCallback(async (m: Meeting, selectedSessionId?: string) => {
+    if (!user || isFinalizing) return;
     try {
       setIsFinalizing(m.id);
       toast.info("Đang đồng bộ bản nháp lên cloud...");
 
-      const { getDraftFull, deleteDraft } = await import("../lib/indexedDB");
+      const { getDraftFull, deleteDraft, saveDraftMeta } = await import("../lib/indexedDB");
       const draft = await getDraftFull(m.id);
       if (!draft) {
         toast.error("Không tìm thấy dữ liệu bản nháp!");
         return;
       }
+      if (!draft.audioBlob.size && !draft.meta.audioUrl) throw new Error("Bản nháp chưa có audio.");
 
-      const file = new File([draft.audioBlob], `${m.title}.webm`, { type: 'audio/webm' });
-
+      const extension = draft.audioBlob.type.startsWith("audio/mp4") ? "m4a" : "webm";
+      const file = new File([draft.audioBlob], `${m.title}.${extension}`, { type: draft.audioBlob.type || "audio/webm" });
       const { uploadAudioToFirebase } = await import("../lib/api");
-      const cloudUrl = await uploadAudioToFirebase(file, user?.uid || '');
-
-      const finalMeeting = {
+      const cloudUrl = draft.meta.audioUrl ?? await uploadAudioToFirebase(file, user.uid);
+      const sessionId = meetingExtensionSessionId(draft.meta) ?? selectedSessionId;
+      const metadata = {
         ...draft.meta,
         audioUrl: cloudUrl,
+        ...(sessionId ? { source: "extension" as const, extensionSessionId: sessionId } : {}),
+      };
+      if (sessionId) await saveDraftMeta(metadata);
+
+      const finalMeeting = {
+        ...metadata,
         status: MEETING_STATUS.COMPLETED,
         jobId: undefined
       };
 
-      const { saveMeeting } = await import("../lib/db");
-      await saveMeeting(finalMeeting);
+      if (sessionId) {
+        await saveExtensionRecording(sessionId, finalMeeting, await user.getIdToken());
+      } else {
+        const { saveMeeting } = await import("../lib/db");
+        await saveMeeting(finalMeeting);
+      }
       await deleteDraft(m.id);
 
+      setDraftToLink(null);
       toast.success("Đã gửi lên server thành công!");
       loadMeetings();
     } catch (err) {
@@ -195,7 +212,15 @@ export default function DashboardState({
     } finally {
       setIsFinalizing(null);
     }
-  }, [user, meetings, toast, loadMeetings]);
+  }, [user, isFinalizing, toast, loadMeetings]);
+
+  const activityMeetings = meetings.filter(m => !m.isDeleted && m.status !== MEETING_STATUS.DRAFT
+    && !m.audioUrl && !m.duration && !m.segments?.length && meetingExtensionSessionId(m));
+
+  const handleFinalizeDraft = (meeting: Meeting) => {
+    if (!meetingExtensionSessionId(meeting) && activityMeetings.length) setDraftToLink(meeting);
+    else void saveDraft(meeting);
+  };
 
   const handleRename = useCallback(async (m: Meeting, newTitle: string) => {
     const trimmed = newTitle.trim();
@@ -460,6 +485,31 @@ export default function DashboardState({
         }}
         onCancel={() => setShowLiveSetupModal(false)}
       />
+      <Modal
+        isOpen={!!draftToLink}
+        title="Lưu bản ghi"
+        description="Nếu bản nháp thuộc một phiên Meet bên dưới, hãy chọn phiên đó để gộp audio, bình luận và người tham gia."
+        onClose={() => { if (!isFinalizing) setDraftToLink(null); }}
+        footer={draftToLink && (
+          <button type="button" disabled={!!isFinalizing} onClick={() => void saveDraft(draftToLink)}
+            className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium disabled:opacity-50">
+            Lưu thành bản ghi riêng
+          </button>
+        )}
+      >
+        {draftToLink && <ul className="space-y-2">
+          {activityMeetings.map(meeting => (
+            <li key={meeting.id}>
+              <button type="button" disabled={!!isFinalizing}
+                onClick={() => void saveDraft(draftToLink, meetingExtensionSessionId(meeting))}
+                className="w-full rounded-lg border border-slate-200 px-4 py-3 text-left text-sm hover:border-indigo-400 disabled:opacity-50">
+                <span className="block font-semibold">{meeting.title}</span>
+                <span className="text-slate-500">{new Date(meeting.createdAt).toLocaleString("vi-VN")} · Gộp vào phiên này</span>
+              </button>
+            </li>
+          ))}
+        </ul>}
+      </Modal>
     </div>
   );
 }

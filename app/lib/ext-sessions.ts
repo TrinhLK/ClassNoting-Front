@@ -1,7 +1,7 @@
 import { getAdminDb } from "@/app/lib/firebase-admin";
 import type { ChatMessage, MeetingParticipant } from "@/app/lib/db";
 import type { MeetingProvider } from "@/app/lib/meeting-links";
-import type { AttendanceObservation } from "./attendance";
+import { participantKey, type AttendanceObservation } from "./attendance";
 
 export type ExtSessionStatus = "live" | "finalizing" | "ended";
 
@@ -334,16 +334,31 @@ export async function patchExtSession(
   });
 }
 
+export async function loadExtActivity(session: ExtSession) {
+  const ref = db().collection(COLLECTION).doc(session.id);
+  const [chat, attendance] = await Promise.all([ref.collection("chat").get(), ref.collection("attendance").get()]);
+  const observations = mergeHistory(session.attendanceObservations ?? [], attendance.docs.map(d => d.data() as AttendanceObservation));
+  const people = new Map([...session.participants, ...observations.flatMap(o => o.participants)].map(p => [participantKey(p), p]));
+  return {
+    participants: [...people.values()],
+    attendanceObservations: observations.sort((a, b) => a.at - b.at),
+    chatMessages: mergeHistory(session.chatMessages, chat.docs.map(d => d.data() as ChatMessage)).sort((a, b) => a.timestamp - b.timestamp),
+  };
+}
+
+function mergeHistory<T extends { id: string }>(inline: T[], stored: T[]): T[] {
+  return [...new Map([...inline, ...stored].map(row => [row.id, row])).values()];
+}
+
 /** Full history for finalization, including legacy inline rows. */
 export async function loadExtHistory(session: ExtSession): Promise<ExtSession> {
-  const ref = db().collection(COLLECTION).doc(session.id);
-  const [segments, chat, attendance] = await Promise.all([ref.collection("segments").get(), ref.collection("chat").get(), ref.collection("attendance").get()]);
-  const merge = <T extends { id: string }>(inline: T[], stored: T[]) => [...new Map([...inline, ...stored].map(v => [v.id, v])).values()];
-  const observations = merge(session.attendanceObservations || [], attendance.docs.map(d => d.data() as import("./attendance").AttendanceObservation));
-  const people = new Map([...session.participants, ...observations.flatMap(o => o.participants)].map(p => [String(p.id ?? p.name),p]));
-  return { ...session, participants: [...people.values()],
-    attendanceObservations: merge(session.attendanceObservations || [], attendance.docs.map(d => d.data() as import("./attendance").AttendanceObservation)).sort((a,b) => a.at-b.at),
-    liveSegments: merge(session.liveSegments, segments.docs.map(d => d.data() as ExtLiveSegment)).sort((a, b) => a.start - b.start),
-    chatMessages: merge(session.chatMessages, chat.docs.map(d => d.data() as ChatMessage)).sort((a, b) => a.timestamp - b.timestamp),
+  const [activity, segments] = await Promise.all([
+    loadExtActivity(session),
+    db().collection(COLLECTION).doc(session.id).collection("segments").get(),
+  ]);
+  return {
+    ...session,
+    ...activity,
+    liveSegments: mergeHistory(session.liveSegments, segments.docs.map(d => d.data() as ExtLiveSegment)).sort((a, b) => a.start - b.start),
   };
 }

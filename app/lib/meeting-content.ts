@@ -3,15 +3,16 @@ import { getAdminDb } from "./firebase-admin";
 import type { Meeting } from "./db";
 
 /** Keep large meetings below the Firestore document limit without discarding history. */
-export async function saveMeetingContent(meeting: Meeting, expectedVersion?: Timestamp) {
+export async function saveMeetingContent(meeting: Meeting, expectedVersion?: Timestamp | null) {
   const ref = getAdminDb().collection("meetings").doc(meeting.id);
-  const persist = (data: Record<string, unknown>) => expectedVersion
+  const persist = (data: Record<string, unknown>) => expectedVersion !== undefined
     ? getAdminDb().runTransaction(async tx => {
       const current = await tx.get(ref);
-      if (!current.updateTime?.isEqual(expectedVersion)) {
+      if (expectedVersion === null ? current.exists : !current.updateTime?.isEqual(expectedVersion)) {
         throw Object.assign(new Error("Meeting changed while saving content"), { code: 9 });
       }
-      tx.update(ref, data);
+      if (current.exists) tx.update(ref, data);
+      else tx.set(ref, data);
     })
     : ref.set(data);
   const clean = JSON.parse(JSON.stringify(meeting)) as Meeting;

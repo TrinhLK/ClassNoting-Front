@@ -5,7 +5,6 @@ import {
   getExtSession,
   loadExtHistory,
   listLiveSessions,
-  meetingIdFor,
   patchExtSession,
   type ExtSession,
 } from "@/app/lib/ext-sessions";
@@ -30,22 +29,26 @@ export interface FinalizeResult {
   counts: { segments: number; chat: number; participants: number };
 }
 
+export type WebRecording = Pick<Meeting, "title" | "createdAt" | "duration" | "segments" | "speakers" | "summary" | "objectives" | "language">
+  & { audioUrl: string };
+
 /**
  * Kết xuất 1 phiên extension thành biên bản (gộp với doc bot nếu có).
  * Phiên rỗng (0 segments/chat/participants) thì chỉ đóng, không đẻ biên bản trống.
  */
 export async function finalizeExtSession(
   session: ExtSession,
-  ownerUid: string
+  ownerUid: string,
+  recording?: WebRecording,
 ): Promise<FinalizeResult> {
-  await patchExtSession(session.id, { status: "finalizing" });
+  if (!recording) await patchExtSession(session.id, { status: "finalizing" });
   session = await loadExtHistory(session);
   const counts = {
     segments: session.liveSegments.length,
     chat: session.chatMessages.length,
     participants: session.participants.length,
   };
-  const empty = counts.segments === 0 && counts.chat === 0 && counts.participants === 0;
+  const empty = !recording && counts.segments === 0 && counts.chat === 0 && counts.participants === 0;
 
   if (empty) {
     const id = session.meetingId || `ext_${session.id}`;
@@ -103,21 +106,38 @@ export async function finalizeExtSession(
     chatStats: computeChatStats(session.chatMessages, session.participants),
   };
 
-  const meetingsCol = getAdminDb().collection("meetings");
-  let finalMeeting = incoming;
-  try {
-    const snap = await meetingsCol.doc(meetingId).get();
-    if (snap.exists) {
-      finalMeeting = mergeMeetingDocs(await loadMeetingContent(snap.data() as Meeting), incoming);
+  const ref = getAdminDb().collection("meetings").doc(meetingId);
+  for (let attempt = 0; ; attempt++) {
+    const snap = await ref.get();
+    const existing = snap.exists ? await loadMeetingContent(snap.data() as Meeting) : null;
+    if (existing && (existing.userId !== ownerUid || existing.isDeleted)) {
+      throw Object.assign(new Error("Meeting unavailable"), { code: 9 });
     }
-  } catch (e) {
-    throw e;
+    if (recording && existing?.audioUrl && existing.audioUrl !== recording.audioUrl) {
+      throw Object.assign(new Error("Meeting already has a recording"), { code: 9 });
+    }
+    const merged = mergeMeetingDocs(existing, incoming);
+    const finalMeeting: Meeting = {
+      ...existing,
+      ...merged,
+      isMinuteOnly: false,
+      // The web recording supplies the timeline that matches its audio.
+      ...(existing?.audioUrl && existing.extensionSessionId === session.id ? {
+        createdAt: existing.createdAt,
+        segments: existing.segments,
+        speakers: existing.speakers,
+      } : recording ? {
+        ...recording,
+        status: MEETING_STATUS.COMPLETED,
+      } : {}),
+    };
+    try {
+      await saveMeetingContent(finalMeeting, snap.updateTime ?? (snap.exists ? undefined : null));
+      break;
+    } catch (error) {
+      if ((error as { code?: number }).code !== 9 || attempt === 2) throw error;
+    }
   }
-
-  const clean = Object.fromEntries(
-    Object.entries(structuredClone(finalMeeting)).filter(([, v]) => v !== undefined)
-  );
-  await saveMeetingContent(clean as Meeting);
   await patchExtSession(session.id, { status: "ended", meetingId });
   // Meet accounts and VAD paragraphs are the default saved transcript.
   // Offline clustering is available through the explicit refinement action;

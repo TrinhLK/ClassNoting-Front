@@ -18,6 +18,7 @@ import { MEETING_STATUS } from "../lib/constants";
 import { createAiSessionId } from "../lib/ai-session";
 import { useRecordingAllowance } from "../hooks/useRecordingAllowance";
 import { LOW_BALANCE_MS, PREMIUM_REQUIRED } from "../lib/minute-plan";
+import { saveExtensionRecording } from "../lib/extension-recording-client";
 
 type SummaryItem = {
   id: number;
@@ -72,14 +73,6 @@ export default function LiveRecordingState({
   const [isCopied, setIsCopied] = useState(false);
 
   const recordingStartedAtRef = useRef(Date.now());
-
-  const loadExtensionMetadata = async () => {
-    if (!extensionSessionId) return {};
-    const token = await user?.getIdToken();
-    const response = await fetch(`/api/extension/recording?sessionId=${encodeURIComponent(extensionSessionId)}`, { headers: { Authorization: `Bearer ${token}` } });
-    if (!response.ok) throw new Error("Không thể tải người tham gia và chat của phiên extension");
-    return response.json();
-  };
 
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
 
@@ -362,7 +355,7 @@ export default function LiveRecordingState({
             id: draftIdRef.current,
             userId: user?.uid,
             title: meetingTitle.trim() || `Bản nháp ${new Date().toLocaleString('vi-VN')}`,
-            createdAt: now,
+            createdAt: recordingStartedAtRef.current,
             duration: timer,
             segments: finalSegments,
             summary: finalSummary,
@@ -395,7 +388,7 @@ export default function LiveRecordingState({
     }, meetRecording ? 1000 : draftInterval);
 
     return () => clearInterval(interval);
-  }, [user, meetRecording]);
+  }, [user, meetRecording, extensionSessionId, language]);
 
   // -----------------------------------------------------------
   // 👇👇👇 CHÈN CODE CẢNH BÁO TẮT TAB TẠI ĐÂY 👇👇👇
@@ -755,32 +748,24 @@ export default function LiveRecordingState({
       }
       const audioUrl = uploadedAudioUrlRef.current ??= await uploadAudioToFirebase(file, user.uid);
 
-      const savedMeetingId = liveSessionIdRef.current || draftIdRef.current;
-      const extensionMetadata = await loadExtensionMetadata().catch(() => {
-        toast.warning("Đã giữ âm thanh và transcript. Chưa lấy được thông tin người tham gia từ Google Meet.");
-        return {};
-      });
-      await saveMeeting({
-        ...extensionMetadata,
+      const meeting = {
         ...draft,
-        id: savedMeetingId,
+        id: liveSessionIdRef.current || draftIdRef.current,
         audioUrl,
         status: MEETING_STATUS.COMPLETED,
-      });
-
+      } as const;
       if (extensionSessionId) {
         try {
-          const token = await user.getIdToken();
-          const response = await fetch("/api/extension/end", {
-            method: "POST",
-            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ sessionId: extensionSessionId }),
-          });
-          if (!response.ok) throw new Error("Không đóng được phiên");
-        } catch {
-          toast.warning("Đã lưu ghi âm. Phiên thu thập Google Meet sẽ được đóng ở lần đồng bộ sau.");
+          const { saveDraftMeta } = await import("../lib/indexedDB");
+          await saveDraftMeta({ ...meeting, id: draftIdRef.current });
+        } catch (error) {
+          console.warn("Không lưu được liên kết audio của bản nháp", error);
         }
       }
+      const savedMeetingId = extensionSessionId
+        ? await saveExtensionRecording(extensionSessionId, meeting, await user.getIdToken())
+        : meeting.id;
+      if (!extensionSessionId) await saveMeeting(meeting);
 
       try {
         if (premiumRef.current) await postGemini({ mode: "speaker_names", text: "Đối chiếu tên sau khi lưu ghi âm", sessionId: `speakers-${savedMeetingId}`, aiMeeting: { kind: "meeting", id: savedMeetingId } });

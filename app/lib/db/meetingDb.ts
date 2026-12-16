@@ -12,6 +12,7 @@ import { parseTranscriptFile } from "../parser";
 import { MeetingTemplate } from "../templates";
 import { MEETING_STATUS, MeetingStatus, ActionItemStatus } from "../constants";
 import { deleteFieldValue } from "../utils/firestore";
+import { meetingExtensionSessionId } from "../meeting-extension";
 
 export interface TaskItem {
   completed?: boolean;
@@ -80,13 +81,18 @@ const stripUndefined = (obj: Record<string, unknown>): Record<string, unknown> =
 };
 
 export async function hydrateMeeting(meeting: Meeting, shareToken?: string): Promise<Meeting> {
-  if (!meeting.contentPaged) return meeting;
-  const token = shareToken ? undefined : await meetingAuth.currentUser?.getIdToken();
-  const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/content${shareToken ? `?shareToken=${encodeURIComponent(shareToken)}` : ""}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  if (!res.ok) throw new Error("Không thể tải đầy đủ nội dung cuộc họp");
-  return { ...meeting, ...await res.json() };
+  if (!meeting.contentPaged && (shareToken || !meetingExtensionSessionId(meeting))) return meeting;
+  try {
+    const token = shareToken ? undefined : await meetingAuth.currentUser?.getIdToken();
+    const res = await fetch(`/api/meetings/${encodeURIComponent(meeting.id)}/content${shareToken ? `?shareToken=${encodeURIComponent(shareToken)}` : ""}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error("Không thể tải đầy đủ nội dung cuộc họp");
+    return { ...meeting, ...await res.json() };
+  } catch (error) {
+    if (meeting.contentPaged) throw error;
+    return meeting;
+  }
 }
 
 export const saveMeeting = async (meeting: Meeting) => {

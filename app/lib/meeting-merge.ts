@@ -78,5 +78,6 @@ export function mergeMeetingDocs(existing: Meeting | null, incoming: Meeting): M
     jobStartedAt: incoming.jobStartedAt ?? existing.jobStartedAt,
     botId: existing.botId ?? incoming.botId,
     source: existing.source ?? incoming.source,
+    extensionSessionId: incoming.extensionSessionId ?? existing.extensionSessionId,
   };
 }

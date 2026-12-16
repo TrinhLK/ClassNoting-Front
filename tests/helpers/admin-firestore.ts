@@ -1,16 +1,26 @@
 /* Test double with nested documents and atomic serialized transactions. */
 export function memoryFirestore(store: Map<string, any>) {
   let counter = 0;
+  const versions = new Map<string, number>();
+  const put = (path: string, data: any) => {
+    versions.set(path, (versions.get(path) ?? 0) + 1);
+    store.set(path, structuredClone(data));
+  };
   let lock: Promise<unknown> = Promise.resolve();
   const projections: string[][] = [];
   const doc = (path: string): any => ({
     id: path.split("/").at(-1), path,
     parent: { where: (field: string, op: string, value: unknown) => collection(path.split("/").slice(0, -1).join("/")).where(field, op, value) },
     collection: (name: string) => collection(`${path}/${name}`),
-    get: async () => ({ exists: store.has(path), data: () => structuredClone(store.get(path)), ref: doc(path) }),
-    set: async (data: any) => { store.set(path, structuredClone(data)); },
-    update: async (data: any) => { store.set(path, { ...store.get(path), ...structuredClone(data) }); },
-    create: async (data: any) => { if (store.has(path)) throw Object.assign(new Error("ALREADY_EXISTS"), { code: 6 }); store.set(path, structuredClone(data)); },
+    get: async () => {
+      const data = structuredClone(store.get(path));
+      const version = versions.get(path) ?? 0;
+      return { exists: store.has(path), data: () => structuredClone(data), ref: doc(path),
+        updateTime: store.has(path) ? { version, isEqual: (other: { version: number }) => other.version === version } : undefined };
+    },
+    set: async (data: any) => put(path, data),
+    update: async (data: any) => put(path, { ...store.get(path), ...data }),
+    create: async (data: any) => { if (store.has(path)) throw Object.assign(new Error("ALREADY_EXISTS"), { code: 6 }); put(path, data); },
   });
   const collection = (path: string, filters: Array<[string, unknown]> = [], limit = Infinity, fields?: string[]): any => ({
     doc: (id = `doc_${++counter}`) => doc(`${path}/${id}`),

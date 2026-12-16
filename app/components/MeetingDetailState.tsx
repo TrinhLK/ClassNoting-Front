@@ -29,6 +29,8 @@ import SpeakerFilter from "./Meeting/SpeakerFilter";
 import MeetingHeader from "./Meeting/Header";
 import MeetingAudioPlayer from "./Meeting/AudioPlayer";
 import type { MeetingTemplate } from "../lib/templates";
+import { meetingExtensionSessionId } from "../lib/meeting-extension";
+import { participantKey } from "../lib/attendance";
 
 export default function MeetingDetailState({
   meeting: initialMeeting,
@@ -143,8 +145,17 @@ export default function MeetingDetailState({
     return items.sort((a, b) => timeOf(a) - timeOf(b));
   }, [filteredSegments, chatMessages, hasChat]);
 
-  const showChatPanel = activeTab === "chat";
-  const hasAttendance = !isReadOnly && (meeting.source === "extension" || !!meeting.attendanceObservations?.length);
+  const isExtensionMeeting = meeting.source === "extension" || Boolean(meetingExtensionSessionId(meeting));
+  const showChatTab = hasChat || (!isReadOnly && isExtensionMeeting);
+  const participantCount = useMemo(() => {
+    const ids = new Set((meeting.participants ?? []).map(participantKey));
+    for (const observation of meeting.attendanceObservations ?? []) {
+      for (const person of observation.participants) ids.add(participantKey(person));
+    }
+    return ids.size;
+  }, [meeting.participants, meeting.attendanceObservations]);
+  const showChatPanel = showChatTab && activeTab === "chat";
+  const hasAttendance = !isReadOnly && (isExtensionMeeting || participantCount > 0);
   const showAttendancePanel = hasAttendance && activeTab === "participants";
 
   const getActiveSpeakerId = (seg: Segment) => {
@@ -252,12 +263,14 @@ export default function MeetingDetailState({
         </div>
       )}
 
-      <TabSwitcher activeTab={activeTab} onTabChange={setActiveTab} showChat={hasChat} showParticipants={hasAttendance} />
+      <TabSwitcher activeTab={activeTab} onTabChange={setActiveTab}
+        chatCount={showChatTab ? chatMessages.length : undefined}
+        participantCount={hasAttendance ? participantCount : undefined} />
 
       <div className="flex-1 flex overflow-hidden">
         {/* Transcript / Chat Panel */}
         <div className={`flex-1 flex-col overflow-hidden ${activeTab === "summary" ? "hidden md:flex" : "flex"}`}>
-          {(hasChat || hasAttendance) && (
+          {(showChatTab || hasAttendance) && (
             <div className="hidden md:flex items-center gap-1 p-2 px-4 bg-white border-b border-slate-200 shrink-0">
               <button
                 onClick={() => setActiveTab("transcript")}
@@ -265,16 +278,16 @@ export default function MeetingDetailState({
               >
                 <AlignLeft className="w-3.5 h-3.5" /> Nội dung
               </button>
-              {hasChat && <button
+              {showChatTab && <button
                 onClick={() => setActiveTab("chat")}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${showChatPanel ? "bg-emerald-600 text-white" : "text-slate-500 hover:bg-slate-100"}`}
               >
-                <MessageSquare className="w-3.5 h-3.5" /> Chat ({chatMessages.length})
+                <MessageSquare className="w-3.5 h-3.5" /> Bình luận ({chatMessages.length})
               </button>}
               {hasAttendance && <button type="button" onClick={() => setActiveTab("participants")}
                 className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold ${showAttendancePanel ? "bg-indigo-600 text-white" : "text-slate-500 hover:bg-slate-100"}`}
               >
-                <Users className="h-3.5 w-3.5" /> Người tham gia
+                <Users className="h-3.5 w-3.5" /> Người tham gia ({participantCount})
               </button>}
             </div>
           )}
