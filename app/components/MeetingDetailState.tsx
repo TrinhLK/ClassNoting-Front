@@ -6,7 +6,7 @@ import RefinementControl from "./Meeting/RefinementControl";
 import SummaryProgress from "./Meeting/SummaryProgress";
 import { Sparkles, FileText as FileIcon, Share2, AlignLeft, MessageSquare, AlertTriangle, History, Users } from "lucide-react";
 import { Meeting, saveMeeting, updateMeetingProcess } from "../lib/db";
-import type { Segment, Speaker, ChatMessage } from "../lib/db";
+import type { Segment, Speaker } from "../lib/db";
 import { MEETING_STATUS } from "../lib/constants";
 import { getReprocessBackup, clearReprocessBackup } from "../lib/reprocessBackup";
 import { deleteFieldValue } from "../lib/utils/firestore";
@@ -23,7 +23,7 @@ import DocsFillModal from "./DocsFillModal";
 import TranscriptRow from "./TranscriptRow";
 import SummaryPanel from "./Meeting/SummaryPanel";
 import TabSwitcher from "./Meeting/TabSwitcher";
-import ChatPanel, { formatChatTime } from "./Meeting/ChatPanel";
+import ChatPanel from "./Meeting/ChatPanel";
 import AttendancePanel from "./Meeting/AttendancePanel";
 import SpeakerFilter from "./Meeting/SpeakerFilter";
 import MeetingHeader from "./Meeting/Header";
@@ -129,21 +129,6 @@ export default function MeetingDetailState({
   const filteredSegments = filteredSpeakerId
     ? segments.filter((s: Segment) => s.speakerId === filteredSpeakerId)
     : segments;
-
-  // Timeline gộp: transcript + mốc chat theo thời gian (chat timestamp ms → giây)
-  type TimelineItem =
-    | { kind: "segment"; seg: Segment }
-    | { kind: "chat"; msg: ChatMessage };
-  const timeline: TimelineItem[] = useMemo(() => {
-    if (!hasChat) return filteredSegments.map((seg) => ({ kind: "segment" as const, seg }));
-    const items: TimelineItem[] = [
-      ...filteredSegments.map((seg) => ({ kind: "segment" as const, seg })),
-      ...chatMessages.map((msg) => ({ kind: "chat" as const, msg })),
-    ];
-    const timeOf = (it: TimelineItem) =>
-      it.kind === "segment" ? it.seg.start : (it.msg.timestamp - meeting.createdAt) / 1000;
-    return items.sort((a, b) => timeOf(a) - timeOf(b));
-  }, [filteredSegments, chatMessages, hasChat]);
 
   const isExtensionMeeting = meeting.source === "extension" || Boolean(meetingExtensionSessionId(meeting));
   const showChatTab = hasChat || (!isReadOnly && isExtensionMeeting);
@@ -304,21 +289,10 @@ export default function MeetingDetailState({
               <ChatPanel messages={chatMessages} stats={meeting.chatStats} />
             ) : (
               <div className="p-4 md:p-8 space-y-2">
-                {timeline.length === 0 && (
+                {filteredSegments.length === 0 && (
                   <p className="text-slate-400 text-center py-10">Chưa có nội dung transcript.</p>
                 )}
-                {timeline.map((item) => {
-                  if (item.kind === "chat") {
-                    const m = item.msg;
-                    return (
-                      <div key={m.id} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-100 text-xs">
-                        <MessageSquare className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span className="font-bold text-emerald-800 shrink-0">💬 {formatChatTime(m.timestamp)} · {m.sender}:</span>
-                        <span className="text-slate-700 break-words min-w-0">{m.text}</span>
-                      </div>
-                    );
-                  }
-                  const seg = item.seg;
+                {filteredSegments.map((seg) => {
                   const currentSpeaker = getActiveSpeakerId(seg);
                   const isActive = currentTime >= seg.start && currentTime <= seg.end;
                   return (
