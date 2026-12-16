@@ -1,5 +1,5 @@
-import type { Meeting } from "./db";
-import { getExtSession, loadExtActivity } from "./ext-sessions";
+import type { Meeting, ChatMessage } from "./db";
+import { getExtSession, loadExtActivity, loadExtChat } from "./ext-sessions";
 import { meetingExtensionSessionId } from "./meeting-extension";
 import { participantKey } from "./attendance";
 import { unionById } from "./meeting-merge";
@@ -30,4 +30,18 @@ export async function loadMeetingActivity(meeting: Meeting) {
     console.warn("[meeting/activity] Cannot load linked extension activity", sessionId, error);
     return stored;
   }
+}
+
+export async function loadLinkedMeetingChat(meeting: Meeting, stored: ChatMessage[]) {
+  const sessionId = meetingExtensionSessionId(meeting);
+  if (!sessionId) return stored;
+  try {
+    const session = await getExtSession(sessionId);
+    if (session?.ownerUid === meeting.userId) {
+      return unionById(stored, await loadExtChat(session)).sort((a, b) => a.timestamp - b.timestamp);
+    }
+  } catch (error) {
+    console.warn("[meeting/activity] Cannot load linked extension chat", sessionId, error);
+  }
+  return stored;
 }

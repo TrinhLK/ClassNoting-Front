@@ -11,7 +11,7 @@ import { MEETING_STATUS } from "../lib/constants";
 import { getReprocessBackup, clearReprocessBackup } from "../lib/reprocessBackup";
 import { deleteFieldValue } from "../lib/utils/firestore";
 import { useGlobalUI } from "../context/GlobalUIProvider";
-import { useMeetingDetail } from "../hooks/useMeetingDetail";
+import { useMeetingDetail, type MeetingTab } from "../hooks/useMeetingDetail";
 import { useAudioPlayer } from "../hooks/useAudioPlayer";
 import { useExport } from "../hooks/useExport";
 import { useMinuteBalance } from "../hooks/useMinuteBalance";
@@ -33,6 +33,8 @@ import { meetingExtensionSessionId } from "../lib/meeting-extension";
 import { summarizeParticipants, type ParticipantSummary } from "../lib/reports/participant-report";
 import Modal from "./ui/Modal";
 import Button from "./ui/Button";
+import { SHARED_TRANSCRIPT_WINDOW } from "../lib/shared-playback";
+import type { SharedPlaybackControls } from "../hooks/useSharedPlayback";
 
 export default function MeetingDetailState({
   meeting: initialMeeting,
@@ -41,6 +43,7 @@ export default function MeetingDetailState({
   onEdit,
   onSummarize,
   sharedAttendance,
+  sharedPlayback,
   isReadOnly = false
 }: {
   meeting: Meeting,
@@ -49,6 +52,7 @@ export default function MeetingDetailState({
   onEdit: () => void,
   onSummarize?: (meeting: Meeting, text: string, templateStructure?: string, wordTemplate?: MeetingTemplate) => void,
   sharedAttendance?: ParticipantSummary[];
+  sharedPlayback?: SharedPlaybackControls;
   isReadOnly?: boolean;
 }) {
   const { toast } = useGlobalUI();
@@ -127,25 +131,73 @@ export default function MeetingDetailState({
   const formatDate = useCallback((ts: number) => new Date(ts).toLocaleDateString("vi-VN"), []);
   const formatDuration = useCallback((sec: number) => formatTime(sec), [formatTime]);
 
-  const segments = meeting.segments || [];
-  const speakers = completeSpeakers(meeting.speakers || [], segments);
-  const chatMessages = useMemo(() => meeting.chatMessages || [], [meeting.chatMessages]);
-  const hasChat = chatMessages.length > 0;
+  const segments = (sharedPlayback ? sharedPlayback.transcript?.data?.segments : meeting.segments) ?? [];
+  const speakers = useMemo(() => completeSpeakers(meeting.speakers || [], segments), [meeting.speakers, segments]);
+  const chatMessages = (sharedPlayback ? sharedPlayback.chat?.data?.chatMessages : meeting.chatMessages) ?? [];
 
   const filteredSegments = filteredSpeakerId
     ? segments.filter((s: Segment) => s.speakerId === filteredSpeakerId)
     : segments;
 
   const isExtensionMeeting = meeting.source === "extension" || Boolean(meetingExtensionSessionId(meeting));
-  const showChatTab = hasChat || (!isReadOnly && isExtensionMeeting);
+  const showChatTab = sharedPlayback
+    ? sharedPlayback.chatCount !== 0
+    : chatMessages.length > 0 || (!isReadOnly && isExtensionMeeting);
+  const chatCount = sharedPlayback && !sharedPlayback.chat?.data ? sharedPlayback.chatCount : chatMessages.length;
   const attendance = useMemo(() => isReadOnly
-    ? sharedAttendance ?? []
+    ? sharedPlayback?.attendance?.data?.sharedAttendance ?? sharedAttendance ?? []
     : summarizeParticipants(meeting),
-  [isReadOnly, sharedAttendance, meeting]);
-  const participantCount = attendance.length;
+  [isReadOnly, sharedPlayback?.attendance?.data, sharedAttendance, meeting]);
+  const participantCount = sharedPlayback && !sharedPlayback.attendance?.data ? sharedPlayback.participantCount : attendance.length;
   const showChatPanel = showChatTab && activeTab === "chat";
-  const hasAttendance = participantCount > 0 || (!isReadOnly && isExtensionMeeting);
+  const hasAttendance = participantCount !== 0 || (!isReadOnly && isExtensionMeeting);
   const showAttendancePanel = hasAttendance && activeTab === "participants";
+  const contentPane = useRef<HTMLDivElement>(null);
+  const lastPlaybackPage = useRef(0);
+  const prefetchedPage = useRef(-1);
+
+  useEffect(() => {
+    if (sharedPlayback?.page !== undefined) contentPane.current?.scrollTo({ top: 0 });
+  }, [sharedPlayback?.page, activeTab]);
+
+  function selectTab(tab: MeetingTab) {
+    setActiveTab(tab);
+    if (tab === "chat") sharedPlayback?.loadChat();
+    if (tab === "participants") sharedPlayback?.loadAttendance();
+  }
+
+  function pageForTime(time: number) {
+    return sharedPlayback
+      ? Math.min(sharedPlayback.pageCount - 1, Math.floor(Math.max(0, time) / SHARED_TRANSCRIPT_WINDOW))
+      : 0;
+  }
+
+  function seekInTranscript(time: number) {
+    seekTo(time);
+    if (!sharedPlayback) return;
+    setCurrentTime(time);
+    const page = pageForTime(time);
+    lastPlaybackPage.current = page;
+    sharedPlayback.selectPage(page);
+  }
+
+  function updatePlaybackTime() {
+    if (!audioRef.current) return;
+    const time = audioRef.current.currentTime;
+    setCurrentTime(time);
+    if (!sharedPlayback) return;
+    const page = pageForTime(time);
+    if (page !== lastPlaybackPage.current) {
+      lastPlaybackPage.current = page;
+      sharedPlayback.selectPage(page);
+    }
+    const nextPage = page + 1;
+    if (nextPage !== prefetchedPage.current && nextPage < sharedPlayback.pageCount
+      && nextPage * SHARED_TRANSCRIPT_WINDOW - time <= 30) {
+      prefetchedPage.current = nextPage;
+      sharedPlayback.prefetchPage(nextPage);
+    }
+  }
 
   const openShare = async () => {
     if (!participantCount) return handleShare();
@@ -170,9 +222,10 @@ export default function MeetingDetailState({
     return seg.words.findIndex((w: any) => currentTime >= w.start && currentTime <= (w.end + 0.15));
   };
 
-  const handleScrollToSegment = useCallback((time: number) => {
-    seekTo(time);
-  }, [seekTo]);
+  function handleScrollToSegment(time: number) {
+    seekInTranscript(time);
+    if (sharedPlayback) selectTab("transcript");
+  }
 
   return (
     <div className="flex h-full min-h-0 min-w-0 max-w-full flex-col bg-slate-50 font-sans text-slate-900">
@@ -282,8 +335,8 @@ export default function MeetingDetailState({
         </div>
       )}
 
-      <TabSwitcher activeTab={activeTab} onTabChange={setActiveTab}
-        chatCount={showChatTab ? chatMessages.length : undefined}
+      <TabSwitcher activeTab={activeTab} onTabChange={selectTab}
+        chatCount={showChatTab ? chatCount : undefined}
         participantCount={hasAttendance ? participantCount : undefined} />
 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -292,21 +345,21 @@ export default function MeetingDetailState({
           {(showChatTab || hasAttendance) && (
             <div className="hidden md:flex items-center gap-1 p-2 px-4 bg-white border-b border-slate-200 shrink-0">
               <button
-                onClick={() => setActiveTab("transcript")}
+                onClick={() => selectTab("transcript")}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${!showChatPanel && !showAttendancePanel ? "bg-indigo-600 text-white" : "text-slate-500 hover:bg-slate-100"}`}
               >
                 <AlignLeft className="w-3.5 h-3.5" /> Nội dung
               </button>
               {showChatTab && <button
-                onClick={() => setActiveTab("chat")}
+                onClick={() => selectTab("chat")}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${showChatPanel ? "bg-emerald-600 text-white" : "text-slate-500 hover:bg-slate-100"}`}
               >
-                <MessageSquare className="w-3.5 h-3.5" /> Bình luận ({chatMessages.length})
+                <MessageSquare className="w-3.5 h-3.5" /> Bình luận{chatCount === null ? "" : ` (${chatCount})`}
               </button>}
-              {hasAttendance && <button type="button" onClick={() => setActiveTab("participants")}
+              {hasAttendance && <button type="button" onClick={() => selectTab("participants")}
                 className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold ${showAttendancePanel ? "bg-indigo-600 text-white" : "text-slate-500 hover:bg-slate-100"}`}
               >
-                <Users className="h-3.5 w-3.5" /> Người tham gia ({participantCount})
+                <Users className="h-3.5 w-3.5" /> Người tham gia{participantCount === null ? "" : ` (${participantCount})`}
               </button>}
             </div>
           )}
@@ -318,9 +371,41 @@ export default function MeetingDetailState({
             />
           )}
 
-          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto pb-24">
-            {showAttendancePanel ? <AttendancePanel rows={attendance} totalComments={chatMessages.filter(message => message.text.trim()).length} /> : showChatPanel ? (
-              <ChatPanel messages={chatMessages} stats={meeting.chatStats} />
+          {!showChatPanel && !showAttendancePanel && sharedPlayback && sharedPlayback.pageCount > 1 && (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2 text-sm sm:px-4">
+              <label className="flex items-center gap-2 text-slate-700">
+                Đoạn
+                <select aria-label="Khoảng thời gian transcript" value={sharedPlayback.page}
+                  onChange={event => sharedPlayback.selectPage(Number(event.target.value))}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1.5">
+                  {Array.from({ length: sharedPlayback.pageCount }, (_, index) => (
+                    <option key={index} value={index}>
+                      {formatTime(index * SHARED_TRANSCRIPT_WINDOW)} – {formatTime(Math.min(meeting.duration, (index + 1) * SHARED_TRANSCRIPT_WINDOW))}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="flex gap-1">
+                <Button size="sm" variant="outline" disabled={sharedPlayback.page === 0}
+                  onClick={() => sharedPlayback.selectPage(sharedPlayback.page - 1)}>Trước</Button>
+                <Button size="sm" variant="outline" disabled={sharedPlayback.page >= sharedPlayback.pageCount - 1}
+                  onClick={() => sharedPlayback.selectPage(sharedPlayback.page + 1)}>Tiếp</Button>
+              </div>
+            </div>
+          )}
+
+          <div ref={contentPane} className="min-h-0 min-w-0 flex-1 overflow-y-auto pb-24">
+            {showAttendancePanel ? (
+              sharedPlayback && sharedPlayback.attendance?.status !== "ready"
+                ? <SharedSectionStatus label="danh sách người tham gia" error={sharedPlayback.attendance?.status === "error"} onRetry={sharedPlayback.loadAttendance} />
+                : <AttendancePanel rows={attendance} totalComments={sharedPlayback?.attendance?.data?.totalComments ?? chatMessages.filter(message => message.text.trim()).length} />
+            ) : showChatPanel ? (
+              sharedPlayback && sharedPlayback.chat?.status !== "ready"
+                ? <SharedSectionStatus label="bình luận" error={sharedPlayback.chat?.status === "error"} onRetry={sharedPlayback.loadChat} />
+                : <ChatPanel messages={chatMessages} stats={meeting.chatStats} />
+            ) : sharedPlayback && sharedPlayback.transcript?.status !== "ready" ? (
+              <SharedSectionStatus label="đoạn transcript" error={sharedPlayback.transcript?.status === "error"}
+                onRetry={() => sharedPlayback.selectPage(sharedPlayback.page)} />
             ) : (
               <div className="p-3 md:p-8 space-y-2">
                 {filteredSegments.length === 0 && (
@@ -339,7 +424,7 @@ export default function MeetingDetailState({
                       isAudioPlaying={isPlaying}
                       activeWordIndex={getActiveWordIndex(seg)}
                       onTogglePlay={togglePlay}
-                      onSeek={seekTo}
+                      onSeek={seekInTranscript}
                       onTextChange={() => {}}
                       onRenameSpeaker={isReadOnly ? undefined : async (id, name) => {
                         try {
@@ -378,17 +463,16 @@ export default function MeetingDetailState({
       <MeetingAudioPlayer
         audioRef={audioRef}
         audioSrc={audioSrc}
+        preload={isReadOnly ? "none" : undefined}
         isPlaying={isPlaying}
         currentTime={currentTime}
         duration={duration}
         playbackRate={playbackRate}
         onTogglePlay={togglePlay}
-        onSkip={skipTime}
+        onSkip={seconds => sharedPlayback ? seekInTranscript(Math.max(0, currentTime + seconds)) : skipTime(seconds)}
         onRateChange={togglePlaybackRate}
-        onSeek={seekTo}
-        onTimeUpdate={() => {
-          if (audioRef.current) setCurrentTime(audioRef.current.currentTime);
-        }}
+        onSeek={seekInTranscript}
+        onTimeUpdate={updatePlaybackTime}
         onLoadedMetadata={() => {
           if (audioRef.current && Number.isFinite(audioRef.current.duration)) {
             setDuration(audioRef.current.duration);
@@ -419,6 +503,15 @@ export default function MeetingDetailState({
           objectives: meeting.objectives || undefined,
         }}
       />
+    </div>
+  );
+}
+
+function SharedSectionStatus({ label, error, onRetry }: { label: string; error: boolean; onRetry: () => void }) {
+  return (
+    <div role={error ? "alert" : "status"} className="flex flex-wrap items-center gap-2 p-4 text-sm text-slate-600">
+      <span>{error ? `Chưa tải được ${label}.` : `Đang tải ${label}…`}</span>
+      {error && <Button size="sm" variant="outline" onClick={onRetry}>Thử lại</Button>}
     </div>
   );
 }

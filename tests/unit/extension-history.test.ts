@@ -137,3 +137,37 @@ it("enables and disables attendance on the existing link without replacing the m
   expect(await (await toggle(false)).json()).toMatchObject({ token: "existing-link" });
   expect(await (await link()).json()).not.toHaveProperty("sharedAttendance");
 });
+
+it("serves the first ten minutes independently of chat and attendance, then loads the requested transcript window", async () => {
+  const segments = [
+    mockSegment({ id: "opening", start: 5, end: 10 }),
+    mockSegment({ id: "boundary", start: 598, end: 601 }),
+    mockSegment({ id: "ten", start: 600, end: 610 }),
+    mockSegment({ id: "later", start: 1100, end: 1105 }),
+    mockSegment({ id: "end", start: 1300, end: 1305 }),
+  ];
+  const chatMessage = { id: "late-chat", sender: "An", text: "Bình luận", timestamp: 1700000000000 };
+  const meeting = mockMeeting({ id: "paged-share", userId: "u", shareToken: "window-token",
+    contentPaged: true, duration: 1310, segments, participants: [{ id: "p1", name: "An" }], chatMessages: [chatMessage] });
+  await saveMeetingContent(meeting);
+  store.set("meetings/paged-share/share_settings/attendance", { token: "window-token", enabled: true });
+  const read = (query: string) => readShare(new Request(`https://noting.io.vn/api/share/window-token?${query}`),
+    { params: Promise.resolve({ token: "window-token" }) });
+
+  const first = await (await read("view=initial")).json();
+  expect(first.segments.map((segment: { id: string }) => segment.id)).toEqual(["opening", "boundary"]);
+  expect(first.sharedPlayback).toEqual({ pageCount: 3, participantCount: 1, chatCount: 1 });
+  expect(first).not.toHaveProperty("sharedAttendance");
+  expect(first).not.toHaveProperty("chatMessages");
+
+  const page = await (await read("view=transcript&page=1")).json();
+  expect(page.segments.map((segment: { id: string }) => segment.id)).toEqual(["boundary", "ten", "later"]);
+  expect((await read("view=transcript&page=3")).status).toBe(400);
+  expect(await (await read("view=chat")).json()).toEqual({ chatMessages: [chatMessage] });
+  expect(await (await read("view=participants")).json()).toMatchObject({ sharedAttendance: [{ name: "An", commentCount: 1 }] });
+
+  // The old Firestore format still serves the same window when no index is present.
+  const legacy = store.get("meetings/paged-share");
+  delete legacy.contentIndex;
+  expect(await (await read("view=transcript&page=1")).json()).toEqual(page);
+});

@@ -5,6 +5,7 @@ import { Play, Pause, RotateCcw, RotateCw } from "lucide-react";
 interface MeetingAudioPlayerProps {
   audioRef: RefObject<HTMLAudioElement | null>;
   audioSrc: string;
+  preload?: "none" | "metadata" | "auto";
   isPlaying: boolean;
   currentTime: number;
   duration: number;
@@ -20,7 +21,7 @@ interface MeetingAudioPlayerProps {
 }
 
 export default function MeetingAudioPlayer({
-  audioRef, audioSrc, isPlaying,
+  audioRef, audioSrc, preload, isPlaying,
   currentTime, duration, playbackRate,
   onTogglePlay, onSkip, onRateChange, onSeek,
   onTimeUpdate, onLoadedMetadata, onEnded, formatTimeCode
@@ -65,7 +66,8 @@ export default function MeetingAudioPlayer({
 
         <audio
           ref={audioRef}
-          src={audioSrc}
+          src={audioSrc || undefined}
+          preload={preload}
           onTimeUpdate={onTimeUpdate}
           onLoadedMetadata={onLoadedMetadata}
           onEnded={onEnded}

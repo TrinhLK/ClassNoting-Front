@@ -36,7 +36,7 @@ export function memoryFirestore(store: Map<string, any>) {
     const pending: Array<() => Promise<void>> = [];
     return { set: (ref: any, value: any) => pending.push(() => ref.set(value)), update: (ref: any, value: any) => pending.push(() => ref.update(value)), commit: async () => { for (const f of pending) await f(); } };
   };
-  return { collection, batch, projections, runTransaction: (fn: (tx: any) => Promise<any>) => {
+  return { collection, batch, projections, getAll: (...refs: Array<{ get: () => Promise<unknown> }>) => Promise.all(refs.map(ref => ref.get())), runTransaction: (fn: (tx: any) => Promise<any>) => {
     const operation = lock.then(async () => { const writes = batch(); const result = await fn({ get: (ref: any) => ref.get(), ...writes }); await writes.commit(); return result; });
     lock = operation.catch(() => {}); return operation;
   } };

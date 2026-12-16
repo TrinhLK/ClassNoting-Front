@@ -336,14 +336,20 @@ export async function patchExtSession(
 
 export async function loadExtActivity(session: ExtSession) {
   const ref = db().collection(COLLECTION).doc(session.id);
-  const [chat, attendance] = await Promise.all([ref.collection("chat").get(), ref.collection("attendance").get()]);
+  const [chatMessages, attendance] = await Promise.all([loadExtChat(session), ref.collection("attendance").get()]);
   const observations = mergeHistory(session.attendanceObservations ?? [], attendance.docs.map(d => d.data() as AttendanceObservation));
   const people = new Map([...session.participants, ...observations.flatMap(o => o.participants)].map(p => [participantKey(p), p]));
   return {
     participants: [...people.values()],
     attendanceObservations: observations.sort((a, b) => a.at - b.at),
-    chatMessages: mergeHistory(session.chatMessages, chat.docs.map(d => d.data() as ChatMessage)).sort((a, b) => a.timestamp - b.timestamp),
+    chatMessages,
   };
+}
+
+export async function loadExtChat(session: ExtSession) {
+  const chat = await db().collection(COLLECTION).doc(session.id).collection("chat").get();
+  return mergeHistory(session.chatMessages, chat.docs.map(d => d.data() as ChatMessage))
+    .sort((a, b) => a.timestamp - b.timestamp);
 }
 
 function mergeHistory<T extends { id: string }>(inline: T[], stored: T[]): T[] {
