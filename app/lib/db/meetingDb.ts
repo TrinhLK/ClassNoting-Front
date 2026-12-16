@@ -190,12 +190,14 @@ export const getMeetingById = async (id: string): Promise<Meeting | undefined> =
   }
 };
 
-export const getMeetingByShareId = async (shareId: string): Promise<Meeting | undefined> => {
+export type SharedMeeting = Meeting & { sharedAttendance?: import("../reports/participant-report").ParticipantSummary[] };
+
+export const getMeetingByShareId = async (shareId: string): Promise<SharedMeeting | undefined> => {
   try {
     const response = await fetch(`/api/share/${encodeURIComponent(shareId)}`, { cache: "no-store" });
     if (response.status === 404) return undefined;
     if (!response.ok) throw new Error("Không thể tải cuộc họp được chia sẻ");
-    return await response.json() as Meeting;
+    return await response.json() as SharedMeeting;
   } catch (error) {
     console.error("Lỗi lấy từ share link:", error);
     return undefined;

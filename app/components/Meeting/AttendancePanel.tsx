@@ -1,5 +1,4 @@
-import { attendanceIntervals } from "@/app/lib/attendance";
-import type { Meeting } from "@/app/lib/db";
+import type { ParticipantSummary } from "@/app/lib/reports/participant-report";
 
 const clock = new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
@@ -9,15 +8,15 @@ function duration(seconds: number) {
     .map(part => String(part).padStart(2, "0")).join(":");
 }
 
-export default function AttendancePanel({ meeting }: { meeting: Meeting }) {
-  const rows = attendanceIntervals(meeting.participants ?? [], meeting.attendanceObservations ?? []);
-  rows.sort((a, b) => (a.participant.displayName || a.participant.name)
-    .localeCompare(b.participant.displayName || b.participant.name, "vi"));
-
+export default function AttendancePanel({ rows, totalComments }: { rows: ParticipantSummary[]; totalComments: number }) {
+  const unattributedComments = totalComments - rows.reduce((sum, row) => sum + row.commentCount, 0);
   return (
     <section aria-label="Thời gian tham gia" className="p-4 md:p-6">
       <h2 className="font-semibold text-slate-900">Thời gian tham gia</h2>
-      <p className="mt-1 text-sm text-slate-600">Thời lượng ước tính từ các lần quan sát trong Meet cách nhau khoảng 5 giây. Các khoảng mất dữ liệu không được cộng.</p>
+      <p className="mt-1 text-sm text-slate-600">Thời lượng ước tính từ các lần quan sát trong Meet cách nhau khoảng 5 giây. Các khoảng mất dữ liệu không được cộng. Thời lượng phát biểu tính từ đoạn lời nói đã gắn được với người tham gia.</p>
+      {rows.length > 0 && unattributedComments > 0 && (
+        <p className="mt-1 text-sm text-slate-600">{unattributedComments} bình luận chưa ghép được với danh sách người tham gia.</p>
+      )}
       {!rows.length ? <p className="mt-4 text-sm text-slate-500">Chưa có dữ liệu người tham gia cho cuộc họp này.</p> : (
         <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 bg-white">
           <table className="w-full text-left text-sm">
@@ -27,15 +26,19 @@ export default function AttendancePanel({ meeting }: { meeting: Meeting }) {
                 <th scope="col" className="whitespace-nowrap px-3 py-2">Có mặt (giờ:phút:giây)</th>
                 <th scope="col" className="whitespace-nowrap px-3 py-2">Thấy lần đầu</th>
                 <th scope="col" className="whitespace-nowrap px-3 py-2">Thấy lần cuối</th>
+                <th scope="col" className="whitespace-nowrap px-3 py-2 text-right">Bình luận</th>
+                <th scope="col" className="whitespace-nowrap px-3 py-2">Phát biểu</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {rows.map(({ key, participant, intervals, observedSeconds }) => (
-                <tr key={key}>
-                  <th scope="row" className="px-3 py-2 font-medium text-slate-900">{participant.displayName || participant.name}</th>
+              {rows.map(({ name, observedSeconds, firstSeen, lastSeen, commentCount, speakingSeconds }, index) => (
+                <tr key={index}>
+                  <th scope="row" className="px-3 py-2 font-medium text-slate-900">{name}</th>
                   <td className="whitespace-nowrap px-3 py-2 tabular-nums">{observedSeconds === null ? "Không có dữ liệu" : duration(observedSeconds)}</td>
-                  <td className="px-3 py-2 tabular-nums">{intervals[0] ? clock.format(intervals[0].start) : "—"}</td>
-                  <td className="px-3 py-2 tabular-nums">{intervals.length ? clock.format(intervals[intervals.length - 1].lastSeen) : "—"}</td>
+                  <td className="px-3 py-2 tabular-nums">{firstSeen === undefined ? "—" : clock.format(firstSeen)}</td>
+                  <td className="px-3 py-2 tabular-nums">{lastSeen === undefined ? "—" : clock.format(lastSeen)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{commentCount}</td>
+                  <td className="whitespace-nowrap px-3 py-2 tabular-nums">{speakingSeconds === null ? "Chưa xác định" : duration(speakingSeconds)}</td>
                 </tr>
               ))}
             </tbody>

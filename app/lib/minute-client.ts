@@ -13,9 +13,14 @@ export async function minuteRequest<T>(path: string, init?: RequestInit): Promis
   return body;
 }
 
-export function checkMeetingPremium(id: string, action: "export" | "share") {
+export function checkMeetingPremium(id: string, action: "export" | "share", includeAttendance?: boolean) {
   return minuteRequest<{ ok: boolean; token?: string }>(`/api/meetings/${encodeURIComponent(id)}/premium`, {
     method: "POST",
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, includeAttendance }),
   });
+}
+
+
+export function getShareAttendanceSetting(id: string) {
+  return minuteRequest<{ includeAttendance: boolean }>(`/api/meetings/${encodeURIComponent(id)}/premium`);
 }

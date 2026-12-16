@@ -1,4 +1,4 @@
-export type { Meeting, TaskItem } from './meetingDb';
+export type { Meeting, SharedMeeting, TaskItem } from './meetingDb';
 export type { Segment, Speaker, ChatMessage, MeetingParticipant } from '../mockData';
 export type { ChatStats, ChatSenderStat } from '../chat-stats';
 export { saveMeeting, getAllMeetings, getMeetingById, getMeetingByShareId, updateMeetingProcess, finishTranscriptionJob, toggleTrashMeeting, deleteMeetingPermanent, updateMeetingTitle, updateMeetingFolder, subscribeToActiveMeetings, getActiveTranscribingMeetings, seedInitialData, getMeetingsPaginated, PAGE_SIZE } from './meetingDb';

@@ -24,9 +24,11 @@ export function useMeetingDetail(
   const [activeTab, setActiveTab] = useState<MeetingTab>("transcript");
   const [filteredSpeakerId, setFilteredSpeakerId] = useState<string | null>(null);
 
-  const handleShare = useCallback(async () => {
+  const handleShare = useCallback(async (includeAttendance?: boolean) => {
     try {
-      const { token } = await checkMeetingPremium(meeting.id, "share");
+      const { token } = includeAttendance === undefined
+        ? await checkMeetingPremium(meeting.id, "share")
+        : await checkMeetingPremium(meeting.id, "share", includeAttendance);
       if (!token) throw new Error("Không tạo được link chia sẻ.");
       const url = `${window.location.origin}/share/${token}`;
       await navigator.clipboard.writeText(url);

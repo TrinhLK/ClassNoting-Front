@@ -15,7 +15,7 @@ import { useMeetingDetail } from "../hooks/useMeetingDetail";
 import { useAudioPlayer } from "../hooks/useAudioPlayer";
 import { useExport } from "../hooks/useExport";
 import { useMinuteBalance } from "../hooks/useMinuteBalance";
-import { checkMeetingPremium } from "../lib/minute-client";
+import { checkMeetingPremium, getShareAttendanceSetting } from "../lib/minute-client";
 import { PREMIUM_REQUIRED } from "../lib/minute-plan";
 import Link from "next/link";
 import TemplateManagerModal from "./TemplateManagerModal";
@@ -30,7 +30,9 @@ import MeetingHeader from "./Meeting/Header";
 import MeetingAudioPlayer from "./Meeting/AudioPlayer";
 import type { MeetingTemplate } from "../lib/templates";
 import { meetingExtensionSessionId } from "../lib/meeting-extension";
-import { participantKey } from "../lib/attendance";
+import { summarizeParticipants, type ParticipantSummary } from "../lib/reports/participant-report";
+import Modal from "./ui/Modal";
+import Button from "./ui/Button";
 
 export default function MeetingDetailState({
   meeting: initialMeeting,
@@ -38,6 +40,7 @@ export default function MeetingDetailState({
   onBack,
   onEdit,
   onSummarize,
+  sharedAttendance,
   isReadOnly = false
 }: {
   meeting: Meeting,
@@ -45,12 +48,15 @@ export default function MeetingDetailState({
   onBack: () => void,
   onEdit: () => void,
   onSummarize?: (meeting: Meeting, text: string, templateStructure?: string, wordTemplate?: MeetingTemplate) => void,
+  sharedAttendance?: ParticipantSummary[];
   isReadOnly?: boolean;
 }) {
   const { toast } = useGlobalUI();
   const minuteBalance = useMinuteBalance();
   const canUsePremium = !isReadOnly && minuteBalance?.canUsePremium === true;
   const [showDocsFill, setShowDocsFill] = useState(false);
+  const [shareSettingsOpen, setShareSettingsOpen] = useState(false);
+  const [includeAttendance, setIncludeAttendance] = useState<boolean | null>(null);
   const [hasReprocessBackup, setHasReprocessBackup] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
 
@@ -132,16 +138,27 @@ export default function MeetingDetailState({
 
   const isExtensionMeeting = meeting.source === "extension" || Boolean(meetingExtensionSessionId(meeting));
   const showChatTab = hasChat || (!isReadOnly && isExtensionMeeting);
-  const participantCount = useMemo(() => {
-    const ids = new Set((meeting.participants ?? []).map(participantKey));
-    for (const observation of meeting.attendanceObservations ?? []) {
-      for (const person of observation.participants) ids.add(participantKey(person));
-    }
-    return ids.size;
-  }, [meeting.participants, meeting.attendanceObservations]);
+  const attendance = useMemo(() => isReadOnly
+    ? sharedAttendance ?? []
+    : summarizeParticipants(meeting),
+  [isReadOnly, sharedAttendance, meeting]);
+  const participantCount = attendance.length;
   const showChatPanel = showChatTab && activeTab === "chat";
-  const hasAttendance = !isReadOnly && (isExtensionMeeting || participantCount > 0);
+  const hasAttendance = participantCount > 0 || (!isReadOnly && isExtensionMeeting);
   const showAttendancePanel = hasAttendance && activeTab === "participants";
+
+  const openShare = async () => {
+    if (!participantCount) return handleShare();
+    setIncludeAttendance(null);
+    setShareSettingsOpen(true);
+    try {
+      const setting = await getShareAttendanceSetting(meeting.id);
+      setIncludeAttendance(setting.includeAttendance);
+    } catch (error) {
+      setShareSettingsOpen(false);
+      toast.error(error instanceof Error ? error.message : "Không thể tải tùy chọn chia sẻ.");
+    }
+  };
 
   const getActiveSpeakerId = (seg: Segment) => {
     const currentSpeaker = speakers.find((s: Speaker) => s.id === seg.speakerId) || speakers[0];
@@ -160,6 +177,23 @@ export default function MeetingDetailState({
   return (
     <div className="flex h-full min-h-0 min-w-0 max-w-full flex-col bg-slate-50 font-sans text-slate-900">
       {!isReadOnly && <RefinementControl meeting={meeting} onUpdate={setMeeting} />}
+      <Modal
+        isOpen={shareSettingsOpen}
+        title="Chia sẻ cuộc họp"
+        onClose={() => setShareSettingsOpen(false)}
+        footer={<Button disabled={includeAttendance === null} onClick={() => {
+          if (includeAttendance === null) return;
+          setShareSettingsOpen(false);
+          void handleShare(includeAttendance);
+        }}>Sao chép link</Button>}
+      >
+        <label className="flex items-start gap-3 text-sm font-medium text-slate-900">
+          <input type="checkbox" className="mt-1" disabled={includeAttendance === null} checked={includeAttendance === true}
+            onChange={event => setIncludeAttendance(event.target.checked)} />
+          <span>Kèm danh sách người tham gia và số liệu</span>
+        </label>
+        <p className="mt-2 text-sm text-slate-600">Người có link sẽ xem được tên, thời gian có mặt, số bình luận và thời lượng phát biểu đã nhận diện nếu bật tùy chọn này.</p>
+      </Modal>
       <MeetingHeader
         meeting={meeting}
         isReadOnly={isReadOnly}
@@ -169,7 +203,7 @@ export default function MeetingDetailState({
         onEdit={onEdit}
         onOpenTemplateModal={() => setShowTemplateModal(true)}
         onOpenDocsFill={() => setShowDocsFill(true)}
-        onShare={handleShare}
+        onShare={openShare}
         onDownloadAudio={guardExport(downloadAudio)}
         onExportParticipants={guardExport(exportParticipants)}
         onExportTxt={guardExport(exportTxt)}
@@ -237,7 +271,7 @@ export default function MeetingDetailState({
             <span className="truncate">Tạo từ template</span>
           </button>
           <button
-            onClick={handleShare}
+            onClick={openShare}
             title="Chia sẻ"
             aria-label="Chia sẻ"
             className="col-span-2 flex min-w-0 items-center justify-center gap-1.5 px-2.5 py-2 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 active:bg-emerald-200 border border-emerald-200 rounded-lg text-sm font-medium transition-colors"
@@ -285,7 +319,7 @@ export default function MeetingDetailState({
           )}
 
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto pb-24">
-            {showAttendancePanel ? <AttendancePanel meeting={meeting} /> : showChatPanel ? (
+            {showAttendancePanel ? <AttendancePanel rows={attendance} totalComments={chatMessages.filter(message => message.text.trim()).length} /> : showChatPanel ? (
               <ChatPanel messages={chatMessages} stats={meeting.chatStats} />
             ) : (
               <div className="p-3 md:p-8 space-y-2">

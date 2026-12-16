@@ -110,6 +110,19 @@ it("shows the saved chat and the 42-person roster on both sets of tabs", async (
   expect(screen.getByRole("rowheader", { name: "Người 42" })).toBeTruthy();
 });
 
+it("shows the shared participant report in read-only mode", async () => {
+  const user = userEvent.setup();
+  render(<MeetingDetailState meeting={mockMeeting()} {...baseProps} isReadOnly sharedAttendance={[
+    { name: "Lan", observedSeconds: 500, firstSeen: 0, lastSeen: 500000, commentCount: 2, speakingSeconds: 90 },
+    { name: "Minh", observedSeconds: 240, firstSeen: 0, lastSeen: 240000, commentCount: 0, speakingSeconds: null },
+  ]} />);
+  await user.click(screen.getAllByRole("button", { name: "Người tham gia (2)" })[0]);
+  expect(screen.getByRole("rowheader", { name: "Lan" })).toBeInTheDocument();
+  expect(screen.getByRole("cell", { name: "00:01:30" })).toBeInTheDocument();
+  expect(screen.getByRole("cell", { name: "2" })).toBeInTheDocument();
+  expect(screen.getByRole("cell", { name: "Chưa xác định" })).toBeInTheDocument();
+});
+
 describe("MeetingDetailState failed banner + restore", () => {
   it("hiện banner lỗi với errorMessage khi FAILED", () => {
     const meeting = mockMeeting({

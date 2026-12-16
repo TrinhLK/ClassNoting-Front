@@ -5,40 +5,9 @@ import { loadMeetingContent, saveMeetingContent } from "@/app/lib/meeting-conten
 import { getMinuteBalance } from "@/app/lib/minute-account";
 import type { Meeting } from "@/app/lib/db";
 import { MEETING_STATUS } from "@/app/lib/constants";
-import { getExtSession, loadExtActivity } from "@/app/lib/ext-sessions";
-import { meetingExtensionSessionId } from "@/app/lib/meeting-extension";
-import { participantKey } from "@/app/lib/attendance";
-import { unionById } from "@/app/lib/meeting-merge";
-import { computeChatStats } from "@/app/lib/chat-stats";
+import { loadMeetingActivity } from "@/app/lib/meeting-activity";
 
 type Context = { params: Promise<{ id: string }> };
-
-async function readOwnerActivity(meeting: Meeting) {
-  const stored = {
-    participants: meeting.participants,
-    chatMessages: meeting.chatMessages,
-    attendanceObservations: meeting.attendanceObservations ?? [],
-    chatStats: meeting.chatStats,
-  };
-  const sessionId = meetingExtensionSessionId(meeting);
-  if (!sessionId) return stored;
-  try {
-    const session = await getExtSession(sessionId);
-    if (!session || session.ownerUid !== meeting.userId) return stored;
-    const history = await loadExtActivity(session);
-    const participants = [...new Map(
-      [...history.participants, ...(stored.participants ?? [])].map(person => [participantKey(person), person]),
-    ).values()];
-    const chatMessages = unionById(stored.chatMessages ?? [], history.chatMessages)
-      .sort((a, b) => a.timestamp - b.timestamp);
-    const attendanceObservations = unionById(stored.attendanceObservations, history.attendanceObservations)
-      .sort((a, b) => a.at - b.at);
-    return { participants, chatMessages, attendanceObservations, chatStats: computeChatStats(chatMessages, participants) };
-  } catch (error) {
-    console.warn("[meeting/content] Cannot load linked extension activity", sessionId, error);
-    return stored;
-  }
-}
 
 export async function GET(req: Request, ctx: Context) {
   const { id } = await ctx.params;
@@ -56,8 +25,8 @@ export async function GET(req: Request, ctx: Context) {
   }
   const full = await loadMeetingContent(meeting);
   const activity = isShared
-    ? { participants: full.participants, chatMessages: full.chatMessages }
-    : await readOwnerActivity(full);
+    ? { chatMessages: full.chatMessages }
+    : await loadMeetingActivity(full);
   return NextResponse.json({ segments: full.segments, speakers: full.speakers, ...activity }, {
     headers: { "Cache-Control": "no-store" },
   });

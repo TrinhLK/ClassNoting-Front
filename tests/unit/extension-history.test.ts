@@ -4,11 +4,13 @@ const store = new Map<string, any>();
 const db = memoryFirestore(store);
 vi.mock("@/app/lib/firebase-admin", () => ({ getAdminDb: () => db }));
 vi.mock("@/app/lib/extension-auth", () => ({ verifyExtensionAuth: async () => ({ uid: "u" }) }));
-vi.mock("@/app/lib/minute-account", () => ({ getMinuteBalance: async () => ({ canUsePremium: true }) }));
+vi.mock("@/app/lib/minute-account", () => ({ getMinuteBalance: async () => ({ canUsePremium: true }), requirePremiumMinutes: async () => undefined }));
 import { createExtSession, patchExtSession, loadExtHistory, getExtSession } from "@/app/lib/ext-sessions";
 import { saveMeetingContent, loadMeetingContent } from "@/app/lib/meeting-content";
 import { mockMeeting, mockSegment } from "@/tests/helpers/fixtures";
 import { GET as readMeetingContent } from "@/app/api/meetings/[id]/content/route";
+import { POST as updateShare } from "@/app/api/meetings/[id]/premium/route";
+import { GET as readShare } from "@/app/api/share/[token]/route";
 import { finalizeExtSession } from "@/app/lib/ext-finalize";
 beforeEach(() => store.clear());
 
@@ -84,7 +86,9 @@ it("recovers the owner's 42-person roster and chat on an already saved extension
     chatStats: { totalMessages: 1 },
   });
   const shared = await readMeetingContent(new Request("https://noting.io.vn/content?shareToken=share"), context);
-  expect(await shared.json()).not.toHaveProperty("attendanceObservations");
+  const publicContent = await shared.json();
+  expect(publicContent).not.toHaveProperty("attendanceObservations");
+  expect(publicContent).not.toHaveProperty("participants");
   await saveMeetingContent({ ...meeting, id: "unrelated", extensionSessionId: session.id, userId: "other" });
   const foreign = await readMeetingContent(new Request("https://noting.io.vn/content"), { params: Promise.resolve({ id: "unrelated" }) });
   expect(foreign.status).toBe(403);
@@ -112,4 +116,24 @@ it("persists all attendance snapshots through retries, preview bounds and meetin
   const restored=await loadMeetingContent(store.get("meetings/meeting_test_1"));
   expect(restored.attendanceObservations).toEqual(full.attendanceObservations);
   expect(restored.participants).toEqual(full.participants);
+});
+
+it("enables and disables attendance on the existing link without replacing the meeting", async () => {
+  const meeting = mockMeeting({ id: "m1", userId: "u", shareToken: "existing-link", participants: [{ id: "p1", name: "An" }] });
+  await saveMeetingContent(meeting);
+  const ctx = { params: Promise.resolve({ id: meeting.id }) };
+  const link = () => readShare(new Request("https://noting.io.vn/api/share/existing-link"),
+    { params: Promise.resolve({ token: "existing-link" }) });
+  const toggle = (includeAttendance: boolean) => updateShare(new Request("https://noting.io.vn/premium", {
+    method: "POST", body: JSON.stringify({ action: "share", includeAttendance }),
+  }), ctx);
+  expect(await (await link()).json()).not.toHaveProperty("sharedAttendance");
+  expect(await (await toggle(true)).json()).toMatchObject({ token: "existing-link" });
+  expect(await (await link()).json()).toMatchObject({ sharedAttendance: [{ name: "An", commentCount: 0, speakingSeconds: null }] });
+
+  // Meeting edits must not accidentally change a link's data scope.
+  await saveMeetingContent({ ...meeting, title: "Đã đổi tên" });
+  expect(await (await link()).json()).toHaveProperty("sharedAttendance");
+  expect(await (await toggle(false)).json()).toMatchObject({ token: "existing-link" });
+  expect(await (await link()).json()).not.toHaveProperty("sharedAttendance");
 });

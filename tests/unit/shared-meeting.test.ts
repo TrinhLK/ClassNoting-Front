@@ -1,13 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-const { get, load, balance } = vi.hoisted(() => ({ get: vi.fn(), load: vi.fn(), balance: vi.fn() }));
+const { get, load, balance, readAttendance, loadActivity } = vi.hoisted(() => ({
+  get: vi.fn(), load: vi.fn(), balance: vi.fn(), readAttendance: vi.fn(), loadActivity: vi.fn(),
+}));
 vi.mock("@/app/lib/firebase-admin", () => ({ getAdminDb: () => ({ collection: () => ({ where: () => ({ limit: () => ({ get }) }) }) }) }));
 vi.mock("@/app/lib/minute-account", () => ({ getMinuteBalance: balance }));
 vi.mock("@/app/lib/meeting-content", () => ({ loadMeetingContent: load }));
+vi.mock("@/app/lib/share-attendance", () => ({ readShareAttendance: readAttendance }));
+vi.mock("@/app/lib/meeting-activity", () => ({ loadMeetingActivity: loadActivity }));
 import { GET } from "@/app/api/share/[token]/route";
 import { completeSpeakers } from "@/app/lib/speakers";
 import { mockMeeting, mockSegment } from "@/tests/helpers/fixtures";
 const request = () => GET(new Request("http://localhost/api/share/token"), { params: Promise.resolve({ token: "token" }) });
-beforeEach(() => { vi.clearAllMocks(); balance.mockResolvedValue({ canUsePremium: true }); load.mockImplementation(async m => ({ ...m, segments: [mockSegment()] })); });
+beforeEach(() => {
+  vi.clearAllMocks();
+  balance.mockResolvedValue({ canUsePremium: true });
+  load.mockImplementation(async m => ({ ...m, segments: [mockSegment()] }));
+  readAttendance.mockResolvedValue(undefined);
+});
 describe("public share", () => {
   it("serves full content anonymously and excludes private metadata", async () => {
     get.mockResolvedValue({ docs: [{ id: "m1", data: () => mockMeeting({ userId: "secret", jobId: "internal", shareToken: "token", contentPaged: true }) }] });
@@ -18,7 +27,36 @@ describe("public share", () => {
     expect(body.userId).toBeUndefined();
     expect(body.jobId).toBeUndefined();
     expect(body.shareToken).toBeUndefined();
+    expect(body.sharedAttendance).toBeUndefined();
+    expect(loadActivity).not.toHaveBeenCalled();
     expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+  it("exposes attendance and attributed counts to a guest only after the link is opted in", async () => {
+    const participants = [{ id: "meet-private-id", name: "Lan" }, { id: "unlinked", name: "Minh" }];
+    get.mockResolvedValue({ docs: [{ id: "m1", data: () => mockMeeting({ userId: "owner", shareToken: "token" }) }] });
+    load.mockImplementationOnce(async meeting => ({ ...meeting, segments: [
+      mockSegment({ participantId: participants[0].id, start: 0, end: 10 }),
+      mockSegment({ participantId: participants[1].id, start: 12, end: 17, uncertain: true }),
+      mockSegment({ speakerId: "anonymous", start: 18, end: 20 }),
+    ] }));
+    readAttendance.mockResolvedValueOnce(true);
+    loadActivity.mockResolvedValueOnce({
+      participants,
+      attendanceObservations: [0, 5000, 10000].map(at => ({ id: String(at), at, participants, complete: true })),
+      chatMessages: [{ id: "c1", sender: "Lan", text: "Có mặt", timestamp: 1, participantId: participants[0].id }],
+    });
+    const response = await request();
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(readAttendance).toHaveBeenCalledWith("m1", "token");
+    expect(body.sharedAttendance).toEqual([
+      { name: "Lan", observedSeconds: 10, firstSeen: 0, lastSeen: 10000, commentCount: 1, speakingSeconds: 10 },
+      { name: "Minh", observedSeconds: 10, firstSeen: 0, lastSeen: 10000, commentCount: 0, speakingSeconds: null },
+    ]);
+    expect(body.chatMessages).toHaveLength(1);
+    expect(body).not.toHaveProperty("attendanceObservations");
+    expect(body).not.toHaveProperty("participants");
+    expect(body.sharedAttendance[0]).not.toHaveProperty("participantId");
   });
   it.each([{ docs: [] }, { docs: [{ id: "m1", data: () => mockMeeting({ isDeleted: true }) }] }])("rejects absent or deleted meetings", async ({ docs }) => {
     get.mockResolvedValue({ docs });

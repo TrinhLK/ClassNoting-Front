@@ -15,7 +15,7 @@ export function memoryFirestore(store: Map<string, any>) {
     get: async () => {
       const data = structuredClone(store.get(path));
       const version = versions.get(path) ?? 0;
-      return { exists: store.has(path), data: () => structuredClone(data), ref: doc(path),
+      return { id: path.split("/").at(-1), exists: store.has(path), data: () => structuredClone(data), ref: doc(path),
         updateTime: store.has(path) ? { version, isEqual: (other: { version: number }) => other.version === version } : undefined };
     },
     set: async (data: any) => put(path, data),
