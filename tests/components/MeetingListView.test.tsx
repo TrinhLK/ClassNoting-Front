@@ -92,10 +92,7 @@ const defaultProps: MeetingListViewProps = {
   currentTab: "all",
   selectedIds: [],
   loading: false,
-  loadingMore: false,
   isFinalizing: null,
-  hasMore: false,
-  onLoadMore: vi.fn(),
   onToggleSelect: vi.fn(),
   onToggleSelectAll: vi.fn(),
   onOpenMeeting: vi.fn(),
@@ -194,15 +191,18 @@ describe("MeetingListView", () => {
     expect(screen.getByText("Thùng rác trống")).toBeInTheDocument();
   });
 
-  it("Tải thêm vẫn hiển thị khi filtered=0 và hasMore=true (fix #2)", async () => {
+  it("renders 20 cards at a time and searches all meetings", async () => {
     const user = userEvent.setup();
-    renderMeetingListView({ meetings: completedMeetings, hasMore: true });
-
-    await user.selectOptions(screen.getByLabelText("status"), "failed");
-
-    expect(screen.getByRole("button", { name: "Tải thêm" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Xóa bộ lọc" })).toBeInTheDocument();
-    expect(screen.queryByTestId("meeting-card")).not.toBeInTheDocument();
+    const meetings = Array.from({ length: 24 }, (_, i) => mockMeeting({
+      id: String(i), createdAt: 24 - i, title: i === 23 ? "Cuộc họp cũ" : `Cuộc họp mới ${i}`,
+    }));
+    renderMeetingListView({ meetings });
+    expect(screen.getAllByTestId("meeting-card")).toHaveLength(20);
+    await user.type(screen.getByLabelText("search"), "cũ");
+    expect(screen.getByTestId("meeting-card")).toHaveAttribute("data-id", "23");
+    await user.clear(screen.getByLabelText("search"));
+    await user.click(screen.getByRole("button", { name: "Tải thêm" }));
+    expect(screen.getAllByTestId("meeting-card")).toHaveLength(24);
   });
 
   it("Bỏ chọn gọi onClearSelection thay vì toggle select all (fix #3)", async () => {

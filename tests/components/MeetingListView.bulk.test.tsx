@@ -9,7 +9,7 @@ it("selects only matching meetings, offers inline bulk delete and clears selecti
   function Harness() {
     const [selected, select] = useState<string[]>([]);
     return <MeetingListView meetings={[mockMeeting({ id: "a", title: "Họp tuần" }), mockMeeting({ id: "b", title: "Họp tháng" })]} currentTab="all" selectedIds={selected}
-      loading={false} isFinalizing={null} hasMore={false} onLoadMore={vi.fn()} onToggleSelect={id => select(ids => ids.includes(id) ? ids.filter(i => i !== id) : [...ids, id])}
+      loading={false} isFinalizing={null} onToggleSelect={id => select(ids => ids.includes(id) ? ids.filter(i => i !== id) : [...ids, id])}
       onToggleSelectAll={vi.fn()} onOpenMeeting={vi.fn()} onReprocess={vi.fn()} onFinalizeDraft={vi.fn()} onMoveToTrash={vi.fn()} onRestore={vi.fn()} onDeleteForever={vi.fn()}
       onMoveSelectedToTrash={remove} onDeleteSelected={vi.fn()} onEmptyTrash={vi.fn()} onClearSelection={() => select([])} />;
   }

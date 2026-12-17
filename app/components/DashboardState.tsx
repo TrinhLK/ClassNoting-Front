@@ -2,6 +2,7 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
 import { useDashboardMeetings, type DraftBackup } from "../hooks/useDashboardMeetings";
+import { readSavedMeeting } from "../lib/db/dashboard-meetings";
 import Link from "next/link";
 import { Puzzle } from "lucide-react";
 import {
@@ -73,6 +74,7 @@ export default function DashboardState({
   const searchParams = useSearchParams();
   const [isFinalizing, setIsFinalizing] = useState<string | null>(null);
   const [draftToLink, setDraftToLink] = useState<Meeting | null>(null);
+  const [activityMeetings, setActivityMeetings] = useState<Meeting[]>([]);
   const currentTab = (searchParams.get("tab") === "trash" ? "trash" : "all") as DashboardTab;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const meetingListRef = useRef<HTMLElement>(null);
@@ -213,12 +215,20 @@ export default function DashboardState({
     }
   }, [user, isFinalizing, toast, loadMeetings]);
 
-  const activityMeetings = meetings.filter(m => !m.isDeleted && m.status !== MEETING_STATUS.DRAFT
-    && !m.audioUrl && !m.duration && !m.segments?.length && meetingExtensionSessionId(m));
-
-  const handleFinalizeDraft = (meeting: Meeting) => {
-    if (!meetingExtensionSessionId(meeting) && activityMeetings.length) setDraftToLink(meeting);
-    else void saveDraft(meeting);
+  const handleFinalizeDraft = async (meeting: Meeting) => {
+    if (meetingExtensionSessionId(meeting)) return saveDraft(meeting);
+    const candidates = meetings.filter(m => !m.isDeleted && m.status !== MEETING_STATUS.DRAFT
+      && !m.audioUrl && !m.duration && meetingExtensionSessionId(m));
+    try {
+      const records = await Promise.all(candidates.map(candidate => readSavedMeeting(candidate.id)));
+      const activity = records.filter(record => record && record.userId === user?.uid && !record.isDeleted
+        && !record.audioUrl && !record.duration && !record.segments?.length) as Meeting[];
+      if (!activity.length) return saveDraft(meeting);
+      setActivityMeetings(activity);
+      setDraftToLink(meeting);
+    } catch {
+      toast.error("Không thể kiểm tra phiên Meet để liên kết. Vui lòng thử lại.");
+    }
   };
 
   const handleRename = useCallback(async (m: Meeting, newTitle: string) => {
@@ -235,12 +245,13 @@ export default function DashboardState({
       } else {
         await updateMeetingTitle(m.id, trimmed);
       }
+      loadMeetings();
       toast.success("Đã đổi tên cuộc họp");
     } catch (err) {
       updateTitle(m.id, previousTitle);
       toast.error("Lỗi đổi tên: " + (err as Error).message);
     }
-  }, [toast, updateTitle]);
+  }, [toast, updateTitle, loadMeetings]);
 
   const handleEmptyTrash = useCallback(async () => {
     const isConfirmed = await confirm({
@@ -390,7 +401,9 @@ export default function DashboardState({
 
           {showMeetings ? (
             <section ref={meetingListRef} tabIndex={-1} aria-label={currentTab === "all" ? "Cuộc họp của tôi" : "Thùng rác"} className="min-w-0">
-              {loadError && <p role="alert" className="mb-4 text-red-600">{loadError}</p>}
+              {loadError && <p role="alert" className="mb-4 text-red-600">
+                {loadError} <button type="button" onClick={loadMeetings} className="underline">Thử lại</button>
+              </p>}
               <fieldset disabled={bulkDeleting} className="min-w-0" aria-busy={bulkDeleting}>
                 {bulkDeleting && <p role="status" className="mb-2 text-sm text-slate-500">Đang xử lý xóa cuộc họp…</p>}
                 <MeetingListView
@@ -399,11 +412,8 @@ export default function DashboardState({
                   onRemoveBackup={handleRemoveBackup}
                   currentTab={currentTab}
                   selectedIds={selectedIds}
-                  loading={loading}
-                  loadingMore={false}
+                  loading={loading && !filteredMeetings.length}
                   isFinalizing={isFinalizing}
-                  hasMore={false}
-                  onLoadMore={() => {}}
                   onToggleSelect={toggleSelect}
                   onToggleSelectAll={toggleSelectAll}
                   onOpenMeeting={onOpenMeeting}

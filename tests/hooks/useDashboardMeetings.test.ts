@@ -1,69 +1,74 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ subscribe: vi.fn(), drafts: vi.fn(), stop: vi.fn(), get: vi.fn(), remove: vi.fn(), schedule: vi.fn(), callback: undefined as any, error: undefined as any }));
-vi.mock("firebase/firestore", () => ({ collection: vi.fn(), doc: vi.fn((_db, _collection, id) => id), getDocFromServer: m.get, where: vi.fn(), query: vi.fn(), onSnapshot: (...args: any[]) => m.subscribe(...args) }));
-vi.mock("@/app/lib/firebase", () => ({ db: {} }));
+type TestRow = ReturnType<typeof mockMeeting>;
+const m = vi.hoisted(() => ({ list: vi.fn(), drafts: vi.fn(), get: vi.fn(), remove: vi.fn(), schedule: vi.fn(),
+  resolve: undefined as unknown as (rows: TestRow[]) => void, reject: undefined as unknown as (error: Error) => void }));
+vi.mock("@/app/lib/db/dashboard-meetings", () => ({ readDashboardMeetings: m.list, readSavedMeeting: m.get }));
 vi.mock("@/app/lib/indexedDB", () => ({ getAllDraftsMeta: m.drafts, deleteDraft: m.remove, scheduleDraftCleanup: m.schedule }));
 import { useDashboardMeetings } from "@/app/hooks/useDashboardMeetings";
 import { DRAFT_RETENTION_MS } from "@/app/lib/draft-retention";
 import { mockMeeting, mockSegment } from "@/tests/helpers/fixtures";
-const snapshot = (id: string) => ({ docs: [{ id, data: () => mockMeeting({ id }) }] });
+const snapshot = (id: string) => [mockMeeting({ id })];
 beforeEach(() => {
   vi.clearAllMocks();
-  m.subscribe.mockImplementation((_query, callback, error) => { m.callback = callback; m.error = error; return m.stop; });
+  m.list.mockImplementation(() => new Promise((resolve, reject) => { m.resolve = resolve; m.reject = reject; }));
   m.drafts.mockResolvedValue([]);
-  m.get.mockResolvedValue({ exists: () => false });
+  m.get.mockResolvedValue(undefined);
   m.remove.mockResolvedValue(true);
 });
-it("shows realtime data without waiting for local drafts or another cloud fetch", async () => {
+it("shows the metadata list without waiting for local drafts", async () => {
   m.drafts.mockReturnValue(new Promise(() => {}));
   const { result } = renderHook(() => useDashboardMeetings("u1", 0, vi.fn()));
-  act(() => m.callback(snapshot("m1")));
+  await act(async () => m.resolve(snapshot("m1")));
   expect(result.current.loading).toBe(false);
   expect(result.current.meetings[0].id).toBe("m1");
 });
-it("does not resubscribe when notification callbacks or refresh signal change", async () => {
-  const { result, rerender } = renderHook(({ signal }) => useDashboardMeetings("u1", signal, vi.fn()), { initialProps: { signal: 0 } });
-  act(() => m.callback(snapshot("m1")));
+it("refreshes metadata after an explicit dashboard update", async () => {
+  const { result, rerender } = renderHook(({ signal }) => useDashboardMeetings("u1", signal), { initialProps: { signal: 0 } });
+  await act(async () => m.resolve(snapshot("m1")));
   rerender({ signal: 1 });
-  act(() => result.current.refresh());
-  await waitFor(() => expect(m.drafts).toHaveBeenCalled());
-  expect(m.subscribe).toHaveBeenCalledTimes(1);
   expect(result.current.loading).toBe(false);
   expect(result.current.meetings[0].id).toBe("m1");
+  await act(async () => m.resolve(snapshot("m2")));
+  expect(m.list).toHaveBeenCalledTimes(2);
+  expect(result.current.meetings[0].id).toBe("m2");
 });
 it("deduplicates cloud meetings and local drafts", async () => {
   m.drafts.mockResolvedValue([mockMeeting({ id: "same" })]);
   const { result } = renderHook(() => useDashboardMeetings("u1", 0, vi.fn()));
-  act(() => m.callback(snapshot("same")));
+  await act(async () => m.resolve(snapshot("same")));
   await waitFor(() => expect(m.drafts).toHaveBeenCalled());
   expect(result.current.meetings).toHaveLength(1);
 });
 it("shows one entry for a linked draft and its Meet activity, then replaces it when the audio is saved", async () => {
   const audioUrl = "https://storage.example/recording.webm";
-  const draft = mockMeeting({ id: "local-draft", status: "draft", extensionSessionId: "same-session", audioUrl });
-  const activity = mockMeeting({ id: "ext_same-session", extensionSessionId: "same-session", duration: 0, segments: [] });
+  const draft = mockMeeting({ id: "local-draft", userId: "u1", status: "draft", extensionSessionId: "same-session", audioUrl });
+  const activity = mockMeeting({ id: "ext_same-session", userId: "u1", extensionSessionId: "same-session", duration: 0, segments: [] });
   m.drafts.mockResolvedValue([draft]);
   const { result } = renderHook(() => useDashboardMeetings("u1", 0, vi.fn()));
-  act(() => m.callback({ docs: [{ id: activity.id, data: () => activity }] }));
+  m.get.mockResolvedValue(activity);
+  await act(async () => m.resolve([activity]));
   await waitFor(() => expect(result.current.meetings.map(m => m.id)).toEqual([draft.id]));
   const saved = { ...activity, status: "completed", recordingSavedAt: Date.now(), audioUrl, duration: 3410 };
-  act(() => m.callback({ docs: [{ id: activity.id, data: () => saved }] }));
+  act(() => result.current.refresh());
+  await act(async () => m.resolve([saved]));
   expect(result.current.meetings.map(m => m.id)).toEqual([activity.id]);
   expect(result.current.backups).toMatchObject([{ draft: { id: draft.id }, meetingId: activity.id }]);
 });
 it("clears data and ignores old snapshots when switching accounts", async () => {
   const { result, rerender } = renderHook(({ uid }) => useDashboardMeetings(uid, 0, vi.fn()), { initialProps: { uid: "u1" } });
-  const oldCallback = m.callback;
-  act(() => oldCallback(snapshot("private")));
+  await act(async () => m.resolve(snapshot("private")));
+  act(() => result.current.refresh());
+  const oldRequest = m.list.mock.calls[1][1] as AbortSignal;
+  const oldResolve = m.resolve;
   rerender({ uid: "u2" });
-  act(() => oldCallback(snapshot("stale")));
+  await act(async () => oldResolve(snapshot("stale")));
   expect(result.current.meetings).toEqual([]);
-  expect(m.stop).toHaveBeenCalled();
+  expect(oldRequest.aborted).toBe(true);
 });
-it("ends loading and reports read failures", () => {
+it("ends loading and reports read failures", async () => {
   const { result } = renderHook(() => useDashboardMeetings("u1", 0, vi.fn()));
-  act(() => m.error(new Error("offline")));
+  await act(async () => m.reject(new Error("offline")));
   expect(result.current.loading).toBe(false);
   expect(result.current.error).not.toBe("");
 });
@@ -72,9 +77,6 @@ const localDraft = () => ({
   ...mockMeeting({ id: "draft-1", userId: "u1", status: "draft", duration: 60 }),
   lastModified: 1700000060000,
 });
-const remoteSnapshot = (meeting: ReturnType<typeof mockMeeting>) => ({
-  id: meeting.id, data: () => meeting, exists: () => true,
-});
 
 it("removes an expired backup only after the server verifies the completed recording", async () => {
   const draft = localDraft();
@@ -82,9 +84,9 @@ it("removes an expired backup only after the server verifies the completed recor
   const meeting = mockMeeting({ id: "cloud-recording", userId: "u1", status: "completed",
     recordingDraftId: draft.id, recordingSavedAt: completion, audioUrl: "https://audio.test/meeting" });
   m.drafts.mockResolvedValue([draft]);
-  m.get.mockResolvedValue(remoteSnapshot(meeting));
+  m.get.mockResolvedValue(meeting);
   const { result } = renderHook(() => useDashboardMeetings("u1", 0));
-  act(() => m.callback({ docs: [remoteSnapshot(meeting)] }));
+  await act(async () => m.resolve([meeting]));
   await waitFor(() => expect(m.remove).toHaveBeenCalledWith(draft.id, draft));
   expect(m.get).toHaveBeenCalledWith(meeting.id);
   expect(result.current.meetings).toEqual([meeting]);
@@ -97,9 +99,9 @@ it("honors the 12-hour retention and supports early deletion of just the linked 
   const meeting = mockMeeting({ id: "cloud-recording", userId: "u1", status: "completed",
     recordingDraftId: draft.id, recordingSavedAt: completion, audioUrl: "https://audio.test/meeting" });
   m.drafts.mockResolvedValue([draft]);
-  m.get.mockResolvedValue(remoteSnapshot(meeting));
+  m.get.mockResolvedValue(meeting);
   const { result } = renderHook(() => useDashboardMeetings("u1", 0));
-  act(() => m.callback({ docs: [remoteSnapshot(meeting)] }));
+  await act(async () => m.resolve([meeting]));
   await waitFor(() => expect(result.current.backups[0]?.expiresAt).toBe(completion + DRAFT_RETENTION_MS));
   expect(m.remove).not.toHaveBeenCalled();
   await act(async () => {
@@ -115,7 +117,7 @@ it("keeps a draft when its apparent match has different speech, even with the sa
     createdAt: draft.createdAt, title: draft.title, duration: draft.duration, audioUrl: "https://audio.test/different" });
   m.drafts.mockResolvedValue([draft]);
   const { result } = renderHook(() => useDashboardMeetings("u1", 0));
-  act(() => m.callback({ docs: [remoteSnapshot(meeting)] }));
+  await act(async () => m.resolve([meeting]));
   await waitFor(() => expect(result.current.meetings).toHaveLength(2));
   expect(result.current.backups).toEqual([]);
   expect(m.remove).not.toHaveBeenCalled();
@@ -129,7 +131,9 @@ it("recognizes legacy audio with the same timeline and multiple matching transcr
   const draft = { ...localDraft(), segments, cleanup: { meetingId: meeting.id, expiresAt: Date.now() + DRAFT_RETENTION_MS } };
   m.drafts.mockResolvedValue([draft]);
   const { result } = renderHook(() => useDashboardMeetings("u1", 0));
-  act(() => m.callback({ docs: [remoteSnapshot(meeting)] }));
+  m.get.mockResolvedValue(meeting);
+  const projected = { ...meeting, segments: [] };
+  await act(async () => m.resolve([projected]));
   await waitFor(() => expect(result.current.backups[0]?.meetingId).toBe(meeting.id));
-  expect(result.current.meetings).toEqual([meeting]);
+  expect(result.current.meetings).toEqual([projected]);
 });

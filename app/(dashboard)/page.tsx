@@ -9,6 +9,7 @@ import {
   Meeting,
   updateMeetingProcess,
   saveMeeting,
+  getMeetingById,
 } from "../lib/db";
 import { MEETING_STATUS } from "../lib/constants";
 import { uploadAudioToFirebase, startTranscriptionJob } from "../lib/api";
@@ -95,21 +96,22 @@ export default function DashboardPage() {
   const handleReprocess = useCallback(
     async (meeting: Meeting) => {
       if (!user) return toast.error("Vui lòng đăng nhập!");
-      if (!meeting.audioUrl) {
-        toast.error("Không có file âm thanh để xử lý lại!");
-        return;
-      }
       if (submittingRetries.current.has(meeting.id)) return;
       submittingRetries.current.add(meeting.id);
       try {
+        const full = await getMeetingById(meeting.id);
+        if (!full?.audioUrl || full.userId !== user.uid || full.isDeleted) {
+          toast.error("Không tìm thấy bản ghi âm để xử lý lại.");
+          return;
+        }
         toast.info("Đang gửi lệnh xử lý lại...");
         const newJobId = await startTranscriptionJob(
-          meeting.audioUrl,
-          meeting.language ?? "vi",
+          full.audioUrl,
+          full.language ?? "vi",
           { enhanceAudio: true }
         );
         // Keep the previous version available even after a successful replacement.
-        if (!snapshotMeetingForReprocess(meeting)) {
+        if (!snapshotMeetingForReprocess(full)) {
           toast.warning("Không lưu được bản sao lưu, vẫn tiếp tục xử lý lại.");
         }
         await updateMeetingProcess(meeting.id, {

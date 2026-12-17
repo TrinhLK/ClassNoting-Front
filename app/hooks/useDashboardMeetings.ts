@@ -1,20 +1,15 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { collection, doc, getDocFromServer, onSnapshot, query, where } from "firebase/firestore";
-import { db } from "../lib/firebase";
 import type { Meeting } from "../lib/db";
+import { readDashboardMeetings, readSavedMeeting } from "../lib/db/dashboard-meetings";
 import type { DraftMeta } from "../lib/indexedDB";
 import { meetingExtensionSessionId } from "../lib/meeting-extension";
 import { DRAFT_RETENTION_MS, isSavedDraft } from "../lib/draft-retention";
 
 export type DraftBackup = { draft: DraftMeta; meetingId: string; expiresAt: number };
 
-async function readSavedMeeting(id: string): Promise<Meeting | undefined> {
-  const snapshot = await getDocFromServer(doc(db, "meetings", id));
-  if (snapshot.exists() && !snapshot.metadata?.hasPendingWrites) {
-    return { ...snapshot.data(), id: snapshot.id } as Meeting;
-  }
-}
+const REFRESH_MS = 30_000;
+let recentList: { uid: string; meetings: Meeting[]; at: number } | undefined;
 
 export function useDashboardMeetings(uid: string | undefined, refreshSignal: number, onDrafts?: (count: number) => void) {
   const [meetings, setMeetings] = useState<Meeting[]>([]);
@@ -22,8 +17,12 @@ export function useDashboardMeetings(uid: string | undefined, refreshSignal: num
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const [listUid, setListUid] = useState<string | undefined>(uid);
   const cloud = useRef<Meeting[]>([]);
   const drafts = useRef<DraftMeta[]>([]);
+  const draftEvidence = useRef(new Map<string, Meeting>());
+  const evidenceRun = useRef(0);
+  const refreshCloud = useRef<() => void>(() => {});
   const deleting = useRef(new Set<string>());
   const activeUid = useRef(uid);
   activeUid.current = uid;
@@ -34,7 +33,10 @@ export function useDashboardMeetings(uid: string | undefined, refreshSignal: num
     const pending: DraftMeta[] = [];
     const retained: DraftBackup[] = [];
     for (const draft of drafts.current) {
-      const matches = cloud.current.filter(meeting => isSavedDraft(draft, meeting));
+      const matches = cloud.current.filter(meeting => {
+        const evidence = draftEvidence.current.get(meeting.id);
+        return isSavedDraft(draft, evidence ? { ...meeting, segments: evidence.segments } : meeting);
+      });
       const meeting = matches.length === 1 ? matches[0] : undefined;
       if (!meeting) {
         pending.push(draft);
@@ -51,12 +53,35 @@ export function useDashboardMeetings(uid: string | undefined, refreshSignal: num
     const linkedDrafts = new Set(pending.map(meetingExtensionSessionId).filter(Boolean));
     const items = new Map<string, Meeting>(pending.map(m => [m.id, m]));
     for (const meeting of cloud.current) {
-      if (!meeting.isDeleted && !meeting.audioUrl && !meeting.duration && !meeting.segments?.length
+      const evidence = draftEvidence.current.get(meeting.id);
+      if (!meeting.isDeleted && !meeting.audioUrl && !meeting.duration && evidence && !evidence.segments?.length
         && linkedDrafts.has(meetingExtensionSessionId(meeting))) continue;
       items.set(meeting.id, meeting);
     }
     setMeetings([...items.values()].filter(m => !m.isMinuteOnly || m.isDeleted).sort((a, b) => b.createdAt - a.createdAt));
   }, []);
+
+  const loadDraftEvidence = useCallback(async (owner: string) => {
+    const run = ++evidenceRun.current;
+    const local = drafts.current;
+    if (!local.length) return;
+    const candidates = cloud.current.filter(meeting => !meeting.isDeleted && local.some(draft => {
+      if (isSavedDraft(draft, meeting)) return false;
+      const session = meetingExtensionSessionId(draft);
+      return (!meeting.audioUrl && !meeting.duration && !!session && session === meetingExtensionSessionId(meeting))
+        || (meeting.status === "completed" && !!meeting.audioUrl && !meeting.recordingDraftId
+          && meeting.createdAt === draft.createdAt && meeting.duration === draft.duration && draft.duration > 0);
+    }));
+    if (!candidates.length) return;
+    const loaded = await Promise.allSettled(candidates.map(meeting => readSavedMeeting(meeting.id)));
+    if (activeUid.current !== owner || run !== evidenceRun.current) return;
+    for (const result of loaded) {
+      if (result.status === "fulfilled" && result.value?.userId === owner) {
+        draftEvidence.current.set(result.value.id, result.value);
+      }
+    }
+    publish();
+  }, [publish]);
 
   const removeBackup = useCallback(async ({ draft, meetingId, expiresAt }: DraftBackup, automatic = false) => {
     if (activeUid.current !== draft.userId || deleting.current.has(draft.id)) return false;
@@ -78,27 +103,61 @@ export function useDashboardMeetings(uid: string | undefined, refreshSignal: num
   }, [publish]);
 
   useEffect(() => {
-    cloud.current = [];
+    if (recentList?.uid !== uid) recentList = undefined;
+    const cached = recentList && Date.now() - recentList.at < REFRESH_MS * 2 ? recentList : undefined;
+    cloud.current = cached?.meetings ?? [];
     drafts.current = [];
-    setMeetings([]);
-    setBackups([]);
+    draftEvidence.current.clear();
+    evidenceRun.current++;
+    setListUid(uid);
     setError("");
-    setLoading(!!uid);
+    setLoading(!!uid && !cached);
+    publish();
     if (!uid) return;
-    let active = true;
-    const unsubscribe = onSnapshot(query(collection(db, "meetings"), where("userId", "==", uid)), snapshot => {
-      if (!active) return;
-      cloud.current = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as Meeting));
-      publish();
-      setLoading(false);
-      setError("");
-    }, () => {
-      if (!active) return;
-      setError("Không thể tải danh sách cuộc họp. Vui lòng kiểm tra kết nối và tải lại trang.");
-      setLoading(false);
-    });
-    return () => { active = false; unsubscribe(); };
-  }, [uid, publish]);
+    let pending: AbortController | undefined;
+    let lastAttempt = 0;
+    const fetchList = async (force = false) => {
+      if (!force && (pending || document.visibilityState === "hidden" || Date.now() - lastAttempt < 5000)) return;
+      pending?.abort();
+      const request = new AbortController();
+      pending = request;
+      lastAttempt = Date.now();
+      try {
+        const rows = await readDashboardMeetings(uid, request.signal);
+        if (request.signal.aborted || activeUid.current !== uid) return;
+        cloud.current = rows;
+        recentList = { uid, meetings: rows, at: Date.now() };
+        publish();
+        void loadDraftEvidence(uid);
+        setError("");
+      } catch {
+        if (!request.signal.aborted) setError("Không thể tải danh sách cuộc họp. Vui lòng thử lại.");
+      } finally {
+        if (pending === request) pending = undefined;
+        if (!request.signal.aborted) setLoading(false);
+      }
+    };
+    refreshCloud.current = () => { void fetchList(true); };
+    const refreshWhenVisible = () => { void fetchList(); };
+    void fetchList(true);
+    const timer = window.setInterval(refreshWhenVisible, REFRESH_MS);
+    window.addEventListener("focus", refreshWhenVisible);
+    window.addEventListener("online", refreshWhenVisible);
+    return () => {
+      pending?.abort();
+      refreshCloud.current = () => {};
+      clearInterval(timer);
+      window.removeEventListener("focus", refreshWhenVisible);
+      window.removeEventListener("online", refreshWhenVisible);
+    };
+  }, [uid, publish, loadDraftEvidence]);
+
+  const lastRefreshSignal = useRef(refreshSignal);
+  useEffect(() => {
+    if (lastRefreshSignal.current === refreshSignal) return;
+    lastRefreshSignal.current = refreshSignal;
+    refreshCloud.current();
+  }, [refreshSignal]);
 
   useEffect(() => {
     if (!uid) return;
@@ -107,11 +166,12 @@ export function useDashboardMeetings(uid: string | undefined, refreshSignal: num
       if (!active) return;
       drafts.current = items;
       publish();
+      void loadDraftEvidence(uid);
       const unsaved = items.filter(draft => !cloud.current.some(meeting => isSavedDraft(draft, meeting)));
       if (unsaved.length) notify.current?.(unsaved.length);
     }).catch(err => console.warn("Không thể đọc bản nháp trên máy", err));
     return () => { active = false; };
-  }, [uid, refreshSignal, revision, publish]);
+  }, [uid, refreshSignal, revision, publish, loadDraftEvidence]);
 
   useEffect(() => {
     if (!backups.length) return;
@@ -156,12 +216,16 @@ export function useDashboardMeetings(uid: string | undefined, refreshSignal: num
     };
   }, [backups, removeBackup]);
 
-  const refresh = useCallback(() => setRevision(value => value + 1), []);
+  const refresh = useCallback(() => {
+    refreshCloud.current();
+    setRevision(value => value + 1);
+  }, []);
   const updateTitle = useCallback((id: string, title: string) => {
     const rename = <T extends Meeting>(m: T): T => m.id === id ? { ...m, title } : m;
     cloud.current = cloud.current.map(rename);
     drafts.current = drafts.current.map(rename);
     publish();
   }, [publish]);
-  return { meetings, backups, removeBackup, loading, error, refresh, updateTitle };
+  return { meetings: listUid === uid ? meetings : [], backups: listUid === uid ? backups : [],
+    removeBackup, loading: listUid !== uid || loading, error: listUid === uid ? error : "", refresh, updateTitle };
 }

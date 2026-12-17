@@ -9,6 +9,7 @@ import EmptyState from "@/app/components/ui/EmptyState";
 import Button from "@/app/components/ui/Button";
 
 type DashboardTab = "all" | "trash";
+const PAGE_SIZE = 20;
 
 interface MeetingListViewProps {
   meetings: Meeting[];
@@ -17,10 +18,7 @@ interface MeetingListViewProps {
   currentTab: DashboardTab;
   selectedIds: string[];
   loading: boolean;
-  loadingMore?: boolean;
   isFinalizing: string | null;
-  hasMore: boolean;
-  onLoadMore: () => void;
   onToggleSelect: (id: string) => void;
   onToggleSelectAll: () => void;
   onOpenMeeting: (m: Meeting) => void;
@@ -39,7 +37,7 @@ interface MeetingListViewProps {
 }
 
 export default function MeetingListView({
-  meetings, backups, onRemoveBackup, currentTab, selectedIds, loading, loadingMore, isFinalizing, hasMore, onLoadMore,
+  meetings, backups, onRemoveBackup, currentTab, selectedIds, loading, isFinalizing,
   onToggleSelect, onOpenMeeting, onReprocess, onFinalizeDraft,
   onMoveToTrash, onRestore, onDeleteForever, onRename,
   onMoveSelectedToTrash, onDeleteSelected, onEmptyTrash, onClearSelection,
@@ -49,12 +47,14 @@ export default function MeetingListView({
   const [sortBy, setSortBy] = useState<SortBy>("newest");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [prevTab, setPrevTab] = useState(currentTab);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   if (prevTab !== currentTab) {
     setPrevTab(currentTab);
     setSearch("");
     setStatusFilter("all");
     setSortBy("newest");
+    setVisibleCount(PAGE_SIZE);
   }
 
   const filteredMeetings = useMemo(() => {
@@ -81,6 +81,9 @@ export default function MeetingListView({
     });
     return result;
   }, [meetings, currentTab, search, sortBy, statusFilter]);
+  const visibleMeetings = filteredMeetings.slice(0, visibleCount);
+  const hasMore = visibleMeetings.length < filteredMeetings.length;
+  const allVisibleSelected = visibleMeetings.length > 0 && visibleMeetings.every(m => selectedIds.includes(m.id));
 
   const backupsByMeeting = useMemo(() => {
     const byMeeting = new Map<string, DraftBackup[]>();
@@ -96,6 +99,7 @@ export default function MeetingListView({
     setSearch("");
     setStatusFilter("all");
     setSortBy("newest");
+    setVisibleCount(PAGE_SIZE);
   }, []);
 
   if (loading) {
@@ -126,9 +130,9 @@ export default function MeetingListView({
           search={search}
           sortBy={sortBy}
           statusFilter={statusFilter}
-          onSearchChange={value => { setSearch(value); onClearSelection(); }}
-          onSortChange={setSortBy}
-          onStatusFilterChange={value => { setStatusFilter(value); onClearSelection(); }}
+          onSearchChange={value => { setSearch(value); setVisibleCount(PAGE_SIZE); onClearSelection(); }}
+          onSortChange={value => { setSortBy(value); setVisibleCount(PAGE_SIZE); onClearSelection(); }}
+          onStatusFilterChange={value => { setStatusFilter(value); setVisibleCount(PAGE_SIZE); onClearSelection(); }}
         />
       )}
 
@@ -136,13 +140,13 @@ export default function MeetingListView({
         <div className="flex flex-wrap items-center gap-3 mb-3 text-sm">
           <label className="flex items-center gap-2">
             <input type="checkbox" aria-label="Chọn tất cả cuộc họp đang hiển thị"
-              checked={filteredMeetings.length > 0 && filteredMeetings.every(m => selectedIds.includes(m.id))}
-              disabled={!filteredMeetings.length}
-              ref={el => { if (el) el.indeterminate = filteredMeetings.some(m => selectedIds.includes(m.id)) && !filteredMeetings.every(m => selectedIds.includes(m.id)); }}
+              checked={allVisibleSelected}
+              disabled={!visibleMeetings.length}
+              ref={el => { if (el) el.indeterminate = visibleMeetings.some(m => selectedIds.includes(m.id)) && !allVisibleSelected; }}
               onChange={e => {
-                filteredMeetings.forEach(m => { if (selectedIds.includes(m.id) !== e.target.checked) onToggleSelect(m.id); });
+                visibleMeetings.forEach(m => { if (selectedIds.includes(m.id) !== e.target.checked) onToggleSelect(m.id); });
               }} />
-            Chọn tất cả kết quả
+            Chọn tất cả đang hiển thị
           </label>
           {selectedIds.length > 0 && <span>Đã chọn {selectedIds.length}</span>}
           {selectedIds.length > 0 && <>
@@ -194,7 +198,7 @@ export default function MeetingListView({
             </div>
           )}
 
-          {filteredMeetings.map((m) => (
+          {visibleMeetings.map((m) => (
             <MeetingCard
               key={m.id}
               meeting={m}
@@ -216,10 +220,10 @@ export default function MeetingListView({
         </div>
       )}
 
-      {hasMore && currentTab === "all" && (
+      {hasMore && (
         <div className="text-center py-4">
-          <Button variant="outline" onClick={onLoadMore} loading={loadingMore} disabled={loadingMore}>
-            {loadingMore ? "Đang tải..." : "Tải thêm"}
+          <Button variant="outline" onClick={() => setVisibleCount(count => count + PAGE_SIZE)}>
+            Tải thêm
           </Button>
         </div>
       )}
