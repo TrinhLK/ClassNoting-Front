@@ -1,5 +1,6 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Home, FileText, ClipboardList, Users, Database, LogOut, Sparkles,
@@ -106,14 +107,15 @@ export default function Sidebar({ onNavigate, forceOpen = false }: SidebarProps)
       forceOpen ? "flex" : "hidden md:flex"
     )}>
       {/* Logo */}
-      <div className="h-16 flex items-center gap-2 px-4 border-b border-slate-200 shrink-0">
+      <Link href="/" aria-label="Trang chủ EzNoting" onClick={onNavigate}
+        className="h-16 flex items-center gap-2 px-4 border-b border-slate-200 shrink-0 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600">
         <div className="w-8 h-8 bg-primary-600 rounded-lg flex items-center justify-center shadow-sm shrink-0">
           <BrandIcon className="w-5 h-5 text-white" />
         </div>
         {(forceOpen || !collapsed) && (
           <span className="font-bold text-slate-800 tracking-tight truncate">EzNoting</span>
         )}
-      </div>
+      </Link>
 
       {/* Nav */}
       <nav className={cn(

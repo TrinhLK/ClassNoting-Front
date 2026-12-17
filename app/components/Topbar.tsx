@@ -70,8 +70,8 @@ export default function Topbar({ onOpenMobileMenu }: TopbarProps) {
         </button>
 
         <nav className="flex items-center gap-1 text-sm text-slate-500 min-w-0">
-          <Link href="/" className="hover:text-slate-700 shrink-0">
-            <Home className="w-4 h-4" />
+          <Link href="/" aria-label="Trang chủ" className="hover:text-slate-700 shrink-0">
+            <Home aria-hidden="true" className="w-4 h-4" />
           </Link>
           {breadcrumb.map((item, i) => {
             const isLast = i === breadcrumb.length - 1;
