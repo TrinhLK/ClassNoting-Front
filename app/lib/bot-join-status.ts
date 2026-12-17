@@ -1,5 +1,3 @@
-export const BOT_WAITING_ROOM_TIMEOUT_SECONDS = 180;
-
 export function botFailureMessage(code: unknown): string {
     switch (code) {
         case "EXITING_MEETING_BEFORE_RECORD":

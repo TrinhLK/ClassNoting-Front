@@ -3,7 +3,6 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import DashboardState from "../components/DashboardState";
 import DriveImportModal from "../components/DriveImportModal";
-import BotJoinModal from "../components/BotJoinModal";
 import {
   seedInitialData,
   Meeting,
@@ -28,8 +27,6 @@ export default function DashboardPage() {
   const router = useRouter();
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [isDriveModalOpen, setIsDriveModalOpen] = useState(false);
-  const [isBotModalOpen, setIsBotModalOpen] = useState(false);
-  const closeBotModal = useCallback(() => setIsBotModalOpen(false), []);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const submittingRetries = useRef(new Set<string>());
 
@@ -155,21 +152,12 @@ export default function DashboardPage() {
         onOpenMeeting={(m) => router.push(`/meeting/${m.id}`)}
         onReprocess={handleReprocess}
         onOpenDrive={() => setIsDriveModalOpen(true)}
-        onOpenBot={() => {
-          if (minutes?.unlimited) setIsBotModalOpen(true);
-          else toast.info("Bot ghi nền chỉ dành cho tài khoản không giới hạn. Bạn có thể ghi trực tiếp hoặc dùng extension.");
-        }}
       />
 
       <DriveImportModal
         isOpen={isDriveModalOpen}
         onClose={() => setIsDriveModalOpen(false)}
         onImportSuccess={triggerRefresh}
-      />
-      <BotJoinModal
-        isOpen={isBotModalOpen}
-        onClose={closeBotModal}
-        onUpdate={triggerRefresh}
       />
 
       {uploadProgress !== null && (

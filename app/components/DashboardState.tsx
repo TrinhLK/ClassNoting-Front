@@ -57,8 +57,7 @@ export default function DashboardState({
   onOpenMeeting,
   refreshSignal,
   onReprocess,
-  onOpenDrive,
-  onOpenBot
+  onOpenDrive
 }: {
   onImport: (file: File, language: "vi" | "en", title?: string, objectives?: string) => Promise<void>;
   onLive: (language: "vi" | "en", title?: string, objectives?: string) => void;
@@ -66,7 +65,6 @@ export default function DashboardState({
   onOpenMeeting: (m: Meeting) => void;
   onReprocess: (m: Meeting) => void;
   onOpenDrive: () => void;
-  onOpenBot: () => void;
   refreshSignal: number;
 }) {
   const { user } = useAuth();
@@ -353,7 +351,7 @@ export default function DashboardState({
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-slate-50">
       <Header currentTab={currentTab} onLive={openLiveSetup} onUpload={() => fileInputRef.current?.click()}
-        onOpenDrive={onOpenDrive} onOpenBot={onOpenBot} />
+        onOpenDrive={onOpenDrive} />
       <input type="file" ref={fileInputRef} className="hidden" accept="audio/*,video/*" onChange={event => {
         const file = event.target.files?.[0];
         if (file) onFileSelected(file);

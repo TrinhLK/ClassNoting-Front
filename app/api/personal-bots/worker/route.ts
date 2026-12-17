@@ -1,9 +1,9 @@
 import { getAdminDb } from "@/app/lib/firebase-admin";
 import { getGoogleServiceToken } from "@/app/lib/google-service-token";
 import { MEETING_STATUS } from "@/app/lib/constants";
+import { botRetired } from "@/app/lib/bot-retired";
 import {
-  botResponse, personalBotEnabled, personalBotProfileId, workerAuthorized,
-  PERSONAL_BOT_JOBS, PERSONAL_BOT_PROFILES, PERSONAL_BOT_LEASE_MS,
+  botResponse, workerAuthorized, PERSONAL_BOT_JOBS, PERSONAL_BOT_LEASE_MS,
 } from "@/app/lib/personal-bots";
 
 const activeStates = ["joining", "waiting", "recording", "saving"];
@@ -13,61 +13,12 @@ export async function POST(request: Request) {
   if (!workerAuthorized(request)) return botResponse({ error: "Unauthorized" }, 401);
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") return botResponse({ error: "Invalid request" }, 400);
+  if (body.action === "claim") return botResponse({ job: null });
+  if (body.action === "profile") return botRetired();
+
   const db = getAdminDb();
   const jobs = db.collection(PERSONAL_BOT_JOBS);
-  const profiles = db.collection(PERSONAL_BOT_PROFILES);
   const now = Date.now();
-
-  if (body.action === "profile") {
-    if (typeof body.uid !== "string" || !personalBotEnabled(body.uid)
-        || typeof body.email !== "string" || !/^[^\s@]{1,64}@[^\s@]{1,180}\.[^\s@]+$/.test(body.email)
-        || body.email.length > 254) return botResponse({ error: "Invalid profile" }, 400);
-    const id = personalBotProfileId(body.uid);
-    const ref = profiles.doc(id);
-    const linked = await db.runTransaction(async tx => {
-      const existing = (await tx.get(ref)).data();
-      if (existing?.email && existing.email !== body.email.toLowerCase()) return false;
-      tx.set(ref, { uid: body.uid, email: body.email.toLowerCase(), linkedAt: now }, { merge: true });
-      return true;
-    });
-    return linked ? botResponse({ profileId: id }) : botResponse({ error: "Disconnect the old identity first" }, 409);
-  }
-
-  if (body.action === "claim") {
-    const [waiting, active] = await Promise.all([
-      jobs.where("state", "==", "scheduled").get(),
-      jobs.where("state", "in", activeStates).get(),
-    ]);
-    // A single browser/audio worker can recover after a crash without rejoining a previously started recording.
-    await Promise.all(active.docs.filter(doc => doc.data().leaseUntil < now).map(doc =>
-      db.runTransaction(async tx => {
-        const current = (await tx.get(doc.ref)).data();
-        if (current && activeStates.includes(current.state) && current.leaseUntil < now) {
-          tx.update(doc.ref, { state: "failed", detail: "Worker ghi đã ngắt kết nối." });
-        }
-      }),
-    ));
-    const next = waiting.docs.filter(doc => doc.data().joinAt <= now)
-      .sort((a, b) => a.data().joinAt - b.data().joinAt)[0];
-    if (!next) return botResponse({ job: null });
-    const job = await db.runTransaction(async tx => {
-      const lock = jobs.doc("_worker");
-      const lockData = (await tx.get(lock)).data();
-      const data = (await tx.get(next.ref)).data();
-      if (!data || data.state !== "scheduled" || (lockData?.leaseUntil ?? 0) > now) return null;
-      if (!personalBotEnabled(data.uid) || data.stopAt < now + 30_000) {
-        tx.update(next.ref, { state: "failed", detail: "Đã quá thời gian tham gia." });
-        return null;
-      }
-      const lease = crypto.randomUUID();
-      const leaseUntil = now + PERSONAL_BOT_LEASE_MS;
-      tx.set(lock, { id: next.id, lease, leaseUntil });
-      tx.update(next.ref, { state: "joining", lease, leaseUntil, fileToken: crypto.randomUUID() });
-      return { id: next.id, lease, meetingUrl: data.meetingUrl, profileId: data.profileId, stopAt: data.stopAt };
-    });
-    return botResponse({ job });
-  }
-
   if (typeof body.id !== "string" || !uuid.test(body.id) || typeof body.lease !== "string") {
     return botResponse({ error: "Invalid job" }, 400);
   }

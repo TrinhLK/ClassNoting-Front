@@ -44,16 +44,7 @@ match /meeting_bots/{botId} {
    lượt chat và điểm danh cuối, rồi trang ghi âm lưu audio và transcript vào
    cùng phiên qua `POST /api/extension/recording`.
 
-## 4. Họp Meet Workspace/Edu khóa guest
-
-Bot vào phòng khóa bằng tài khoản Google Workspace đã liên kết (SAML SSO):
-MeetingBaaS dashboard → tạo Meet Workspace (domain + self-signed keypair) →
-upload certificate lên Google Admin → thêm login (email) → copy `credential_id`
-hoặc `email_group` → điền env `MEETINGBAAS_GOOGLE_CREDENTIAL_ID` /
-`MEETINGBAAS_MEET_EMAIL_GROUP` (hoặc nhập trong modal "Ghi chú cuộc họp").
-Họp mở: để trống để bot vào như khách.
-
-## 5. Xử lý sự cố nhanh (troubleshooting)
+## 4. Xử lý sự cố nhanh (troubleshooting)
 
 - Đổi manifest mà Reload không nhận (site access cũ): gỡ Remove rồi Load unpacked
   lại — Chrome đôi khi không áp quyền host mới khi chỉ Reload.
@@ -71,7 +62,7 @@ Họp mở: để trống để bot vào như khách.
   `platforms.js` (blocklist + bỏ node trong button/menu); nếu Meet đổi DOM và rác
   quay lại, báo lại kèm screenshot để bổ sung selector.
 
-## 6. Giới hạn đã biết
+## 5. Giới hạn đã biết
 
 - Chỉ phủ **Google Meet trên trình duyệt Chrome** (Zoom/MS Teams đã loại khỏi sản phẩm).
 - Chrome cấp quyền thu âm tab sau khi người dùng bấm **Bắt đầu tab này**.
@@ -81,7 +72,7 @@ Họp mở: để trống để bot vào như khách.
 - Captions tắt → tên người nói kém chính xác hơn (còn active-speaker + nối prev);
   extension không tự bật được CC, user bật tay trong phòng họp.
 
-## 7. Bộ phát hành Chrome Web Store
+## 6. Bộ phát hành Chrome Web Store
 
 - Chạy `python3 scripts/package-extension.py` từ gốc repo. ZIP và SHA-256 ở
   `artifacts/chrome-web-store/`; thư mục này không đưa vào Git.

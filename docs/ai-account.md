@@ -4,7 +4,7 @@ Trang `/settings#minutes` hiển thị số dư và yêu cầu thanh toán. Tran
 
 - Mỗi tài khoản thông thường bắt đầu với 600 phút tặng. EzNoting trừ phút tặng trước phút mua. Thời gian tạm dừng được loại khỏi số phút đã dùng.
 - Máy chủ cấp một quyền ghi tại một thời điểm cho mỗi UID. Trình ghi web gia hạn quyền mỗi 25 giây. Nếu mất kết nối, quyền cuối có thời hạn tối đa 90 giây. Trình ghi chạy Dừng & Lưu khi hết số dư hoặc hết quyền ghi.
-- Có cảnh báo ở mốc còn khoảng 60 phút. Web và extension 0.5 dùng chung trình ghi. Bot MeetingBaaS yêu cầu tài khoản không giới hạn.
+- Có cảnh báo ở mốc còn khoảng 60 phút. Web và extension 0.5 dùng chung trình ghi.
 - Tài khoản còn ít nhất 10 phút tổng cộng (phút tặng và phút mua) hoặc được cấp không giới hạn có thể dùng Live Insight, tóm tắt, tải xuống và chia sẻ. Điều kiện áp dụng cả cuộc họp cũ. AI xác minh số dư và quyền sở hữu cuộc họp trước khi gọi key hệ thống hoặc key riêng.
 - Số lượt cũ được giữ làm lịch sử. Quyền không giới hạn cũ tiếp tục có hiệu lực trừ khi quản trị viên thay đổi trong trang quản lý phút.
 

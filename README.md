@@ -27,7 +27,6 @@ A smart web application built with **Next.js 16** + **React 19** to record, tran
 ### 🎙️ Ghi âm & Phiên âm
 - **Live Recording**: Ghi âm trực tiếp trong trình duyệt, transcript realtime
 - **Upload audio**: Upload file có sẵn (mp3, wav, m4a, webm) → chuyển lên Firebase Storage
-- **Hybrid pipeline**: Tích hợp MeetingBaaS bot cho phòng họp Google Meet (kể cả phòng Workspace khóa, qua SAML SSO)
 
 ### 📝 Chỉnh sửa Transcript
 - **Karaoke highlighting**: Highlight từ theo thời gian thực khi phát audio
@@ -82,7 +81,6 @@ A smart web application built with **Next.js 16** + **React 19** to record, tran
 ### AI / ML
 - **LLM**: OpenCode Go (`https://opencode.ai/zen/go/v1`, model `mimo-v2.5`)
 - **ASR**: Server từ repo [`Server-local-ai-meeting-assistant`](https://github.com/NguyenVanHung2004/Server-local-ai-meeting-assistant) deploy trên RunPod Serverless (Sherpa-ONNX Zipformer + Pyannote)
-- **Bot recording**: MeetingBaaS API
 - **Zoom integration**: Zoom OAuth + Recording API
 
 ### Export
@@ -150,7 +148,7 @@ File `.env.example` liệt kê **22 biến** đã được verify là đang đư
 | **Firebase** | `NEXT_PUBLIC_FIREBASE_*` (7 vars), `FIREBASE_SERVICE_ACCOUNT_KEY` | Auth + Storage |
 | **Email** | `EMAIL_USER`, `EMAIL_PASS` | Gửi task assignment |
 | **Google OAuth** | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Drive import |
-| **MeetingBaaS** | `MEETINGBAAS_API_KEY`, `MEETINGBAAS_WEBHOOK_SECRET` | Bot recording |
+| **MeetingBaaS** | `MEETINGBAAS_API_KEY`, `MEETINGBAAS_WEBHOOK_SECRET` | Hoàn tất các phiên bot cũ |
 | **Vercel Blob** | `BLOB_READ_WRITE_TOKEN` | Alternative storage |
 | **Realtime WS** | `NEXT_PUBLIC_REALTIME_PROCESSING_SERVER` | Live transcription |
 | **App URLs** | `NEXT_PUBLIC_BASE_URL`, `NEXT_PUBLIC_APP_URL` | OAuth callbacks, email links |
@@ -190,7 +188,7 @@ demo-meet/
 │   │   ├── live/                     # Live recording list
 │   │   └── meeting/[id]/             # Meeting detail
 │   ├── api/                          # Server-side API routes
-│   │   ├── bots/                     # MeetingBaaS bot integration
+│   │   ├── bots/                     # Endpoints cho phiên MeetingBaaS cũ
 │   │   │   ├── join/                 # POST: dispatch a bot
 │   │   │   └── status/               # GET: poll bot status
 │   │   ├── drive/                    # Google Drive import
@@ -272,10 +270,10 @@ Tất cả dưới `/app/api/*`. **Đa số cần auth** (Firebase ID token tron
 |---|---|---|
 | (client-side) | gọi trực tiếp `https://api.runpod.ai/v2/{ID}/run` | Xem [Server-local README](https://github.com/NguyenVanHung2004/Server-local-ai-meeting-assistant) |
 
-### Bot recording (MeetingBaaS)
+### Phiên MeetingBaaS cũ
 | Method | Path | Mô tả |
 |---|---|---|
-| `POST` | `/api/bots/join` | Dispatch bot vào meeting room |
+| `POST` | `/api/bots/join` | Trả HTTP 410 |
 | `GET` | `/api/bots/status?botId=...` | Poll bot status |
 | `POST` | `/api/webhooks/meetingbaas` | Webhook nhận khi bot xong |
 
@@ -383,7 +381,6 @@ khác với `NEXT_PUBLIC_RUNPOD_*` dùng ở client. Cần set cả hai bộ tr�
 - [ ] Firebase project với Auth + Firestore + Storage enabled
 - [ ] Storage rules deployed (`storage.rules`)
 - [ ] Authorized redirect URIs trong Google Cloud Console (cho Drive + Zoom OAuth)
-- [ ] MeetingBaaS webhook URL trỏ về `https://your-app.com/api/webhooks/meetingbaas`
 - [ ] Email SMTP (Gmail App Password recommended)
 - [ ] OpenCode Go API key
 - [ ] RunPod Serverless endpoint running
@@ -427,10 +424,6 @@ Tài liệu kỹ thuật nằm trong folder [`docs/`](./docs/):
 ### ❌ Google Drive OAuth fail
 - `GOOGLE_REDIRECT_URI` phải match đúng với callback URL config trong Google Cloud Console
 - Nếu deploy lên production, đổi `http://localhost:3000` thành `https://your-app.com`
-
-### ❌ MeetingBaaS bot không join meeting
-- Kiểm tra `MEETINGBAAS_API_KEY` còn valid
-- Webhook URL phải public (HTTPS) — dùng Vercel URL không phải localhost
 
 ---
 
