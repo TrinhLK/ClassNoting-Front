@@ -7,6 +7,7 @@ import { isSystemAdminIdentity } from "@/app/lib/admin-identity";
 import Button from "@/app/components/ui/Button";
 import Card from "@/app/components/ui/Card";
 import MomoQrSettings from "@/app/components/MomoQrSettings";
+import AdminMinuteOrders from "@/app/components/AdminMinuteOrders";
 import { MINUTE_PACK } from "@/app/lib/minute-plan";
 import type { MinuteBalance } from "@/app/lib/minute-plan";
 
@@ -161,6 +162,7 @@ export default function AdminAccountsPage() {
         <Button variant="outline" disabled={loading || saving} onClick={() => void load(cursors[page], page, exactSearch?.query)} leftIcon={<RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />}>Làm mới</Button>
       </header>
       <MomoQrSettings request={request} />
+      <AdminMinuteOrders request={request} onApproved={() => void load(cursors[page], page, exactSearch?.query)} />
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{stats.map(({ label, value, Icon }) => <Card key={label} className="!p-4 md:!p-5"><Icon className="mb-3 h-5 w-5 text-primary-600" /><p className="text-2xl font-bold text-slate-900">{loaded ? count(value) : "—"}</p><h2 className="mt-1 text-xs text-slate-500">{label}</h2></Card>)}</div>
       <p className="text-xs leading-relaxed text-slate-500">Thống kê tính trên trang hiện tại. Hoạt động gần đây dựa trên mốc truy cập, đăng nhập hoặc sử dụng AI.</p>
       <p className="text-xs leading-relaxed text-slate-500">Số phút đã sử dụng gồm thời lượng ghi âm cũ có thể đối chiếu và thời gian ghi từ khi áp dụng hạn mức. Thời lượng cũ chỉ dùng để thống kê.</p>

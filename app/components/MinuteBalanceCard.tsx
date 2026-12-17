@@ -3,14 +3,13 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { minuteRequest } from "../lib/minute-client";
-import { FREE_RECORDING_MINUTES, LOW_BALANCE_MS, MINUTE_PACK, PREMIUM_REQUIRED } from "../lib/minute-plan";
-import type { MinuteBalance } from "../lib/minute-plan";
+import { FREE_RECORDING_MINUTES, LOW_BALANCE_MS, MINUTE_PACK, MOMO_TRANSACTION_ID, PREMIUM_REQUIRED } from "../lib/minute-plan";
+import type { MinuteBalance, MinuteOrder } from "../lib/minute-plan";
 import Button from "./ui/Button";
 import Card from "./ui/Card";
 import Modal from "./ui/Modal";
 
-type Order = { reference: string; paidAt?: number };
-type Account = { balance: MinuteBalance; order: Order | null; recipient: { phone: string; name: string } | null };
+type Account = { balance: MinuteBalance; order: MinuteOrder | null; recipient: { phone: string; name: string } | null };
 const formatMinutes = (ms: number) => (Math.floor(ms / 6000) / 10).toLocaleString("vi-VN");
 
 export default function MinuteBalanceCard() {
@@ -22,11 +21,13 @@ export default function MinuteBalanceCard() {
   const [copied, setCopied] = useState(false);
   const [qr, setQr] = useState<{ uid: string; reference: string; image: string | null; prefilled: boolean }>();
   const [qrExpanded, setQrExpanded] = useState(false);
+  const [report, setReport] = useState<{ reference: string; id: string }>();
   const account = state?.uid === uid ? state?.account : undefined;
   const pending = account?.order && !account.order.paidAt ? account.order : null;
   const reference = pending?.reference;
   const qrImage = qr && qr.uid === uid && qr.reference === reference ? qr.image : null;
   const prefilled = !!qrImage && qr?.prefilled;
+  const transactionId = report?.reference === reference ? report?.id ?? "" : pending?.reportedTransactionId ?? "";
 
   useEffect(() => {
     if (!uid) return;
@@ -55,6 +56,22 @@ export default function MinuteBalanceCard() {
       setState({ uid, account: await minuteRequest<Account>("/api/minutes") });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không thể tạo yêu cầu thanh toán.");
+    } finally { setBusy(false); }
+  }
+
+  async function reportPayment() {
+    const id = transactionId.trim().toUpperCase();
+    if (!uid || !pending || busy || !MOMO_TRANSACTION_ID.test(id)) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { order } = await minuteRequest<{ order: MinuteOrder }>("/api/minutes/report", {
+        method: "POST", body: JSON.stringify({ reference: pending.reference, transactionId: id }),
+      });
+      setState(current => current?.uid === uid && current.account.order?.reference === order.reference
+        ? { uid, account: { ...current.account, order } } : current);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không gửi được thông báo thanh toán.");
     } finally { setBusy(false); }
   }
 
@@ -114,6 +131,19 @@ export default function MinuteBalanceCard() {
           <p className="text-sm text-slate-600">{prefilled
             ? "QR đã có số tiền và mã đối soát. Nếu ứng dụng bỏ trống nội dung, hãy dán mã ở trên."
             : "Dán mã đối soát vào lời nhắn trong MoMo và kiểm tra số tiền."} Phút sẽ được cộng sau khi quản trị viên đối chiếu.</p>
+          <form className="space-y-2 rounded-xl border border-slate-200 p-3" onSubmit={event => { event.preventDefault(); void reportPayment(); }}>
+            <label htmlFor="report-momo-transaction" className="block text-sm font-semibold">Báo đã chuyển tiền</label>
+            <p className="text-sm text-slate-600">Lấy mã giao dịch trong lịch sử MoMo sau khi chuyển thành công.</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input id="report-momo-transaction" aria-label="Mã giao dịch MoMo" value={transactionId}
+                disabled={busy} maxLength={64} placeholder="Mã giao dịch MoMo"
+                onChange={event => setReport({ reference: pending.reference, id: event.target.value })}
+                className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+              <Button size="sm" type="submit" disabled={busy || !MOMO_TRANSACTION_ID.test(transactionId.trim().toUpperCase())
+                || transactionId.trim().toUpperCase() === pending.reportedTransactionId}>Gửi đối soát</Button>
+            </div>
+            {!!pending.reportedAt && <p role="status" className="text-sm text-emerald-700">Đã báo chuyển tiền, đang chờ quản trị viên đối soát.</p>}
+          </form>
         </> : <Button onClick={() => { setCopied(false); void request(true); }} disabled={busy}>Tạo yêu cầu thanh toán MoMo</Button>
         : <p className="text-sm text-slate-600">Thanh toán MoMo đang được thiết lập.</p>}
         {account.order?.paidAt && <p role="status" className="text-sm text-emerald-700">Giao dịch {account.order.reference} đã được xác nhận.</p>}

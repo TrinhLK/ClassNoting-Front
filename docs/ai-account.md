@@ -14,6 +14,7 @@ Trang `/settings#minutes` hiển thị số dư và yêu cầu thanh toán. Tran
 - Trong `/admin`, mở **Mã QR nhận tiền MoMo** để lưu ảnh VietQR PNG hoặc JPG tải từ ví đã cấu hình. Trang mua phút tạo QR theo đơn từ thông tin nhận trong ảnh gốc, kèm 60.000đ và mã EZN riêng. Kiểm tra màn hình chuyển khoản trong ứng dụng thanh toán trước khi xác nhận. Nếu ứng dụng bỏ trống nội dung, người mua có thể sao chép mã đối soát.
 - Tài khoản tạo mã yêu cầu trong Thiết lập tài khoản, chuyển đúng số tiền và mã nội dung trong MoMo. Mỗi tài khoản có tối đa một yêu cầu chưa đối soát.
 - Quản trị viên tìm tài khoản ở `/admin`, đối chiếu số tiền và nội dung trong lịch sử MoMo, nhập mã giao dịch và xác nhận. Mã giao dịch được chốt cùng việc cộng phút trong một transaction.
+- Người mua có thể báo đã chuyển tiền bằng mã giao dịch của đơn. Trong **Đơn mua phút qua MoMo**, quản trị viên xem tài khoản, mã EZN, mã giao dịch khách báo và lịch sử đơn đã duyệt. Có thể duyệt từng đơn, chọn nhiều đơn hoặc chọn tất cả đơn có mã hợp lệ sau khi kiểm tra các khoản đã thực nhận.
 - Trang quản trị hỗ trợ cấp gói 600 phút thủ công và bật/tắt không giới hạn. Khi tắt không giới hạn, tài khoản trở lại số dư hữu hạn. Các thao tác được ghi nhật ký.
 - `server_minute_accounts`, `server_minute_orders` và `server_momo_receipts` chỉ dành cho Admin SDK. Các API phút lấy UID từ Firebase ID token. Quản trị viên gọi `PATCH /api/admin/accounts/<uid>/minutes`.
 

@@ -1,7 +1,7 @@
 import { getAdminDb } from "./firebase-admin";
 import { SYSTEM_ADMIN_UID } from "./admin-identity";
-import { FREE_RECORDING_MINUTES, MINUTE_PACK, PREMIUM_MINIMUM_MS, PREMIUM_REQUIRED } from "./minute-plan";
-import type { MinuteBalance, RecordingAllowance } from "./minute-plan";
+import { FREE_RECORDING_MINUTES, MINUTE_PACK, MINUTE_ORDER_REFERENCE, MOMO_TRANSACTION_ID, PREMIUM_MINIMUM_MS, PREMIUM_REQUIRED } from "./minute-plan";
+import type { MinuteBalance, MinuteOrder, RecordingAllowance } from "./minute-plan";
 
 const LEASE_MS = 90_000;
 const MAX_PACKS = 1000;
@@ -10,7 +10,7 @@ const validLease = /^[0-9a-f-]{36}$/i;
 
 type ActiveRecording = { sessionId: string; leaseId: string; since: number; until: number; unlimited: boolean };
 type Account = { freeMs: number; paidMs: number; usedMs: number; unlimited: boolean; active: ActiveRecording | null };
-export type MinuteOrder = { reference: string; createdAt: number; paidAt?: number };
+export type { MinuteOrder } from "./minute-plan";
 export class MinuteAccountError extends Error {
   constructor(public code: string, message: string, public status = 400) { super(message); }
 }
@@ -165,6 +165,30 @@ export async function createMinuteOrder(uid: string) {
   });
 }
 
+export async function reportMinutePayment(uid: string, value: unknown) {
+  const input = value as { reference?: unknown; transactionId?: unknown } | null;
+  const reference = typeof input?.reference === "string" ? input.reference.trim().toUpperCase() : "";
+  const transactionId = typeof input?.transactionId === "string" ? input.transactionId.trim().toUpperCase() : "";
+  if (!MINUTE_ORDER_REFERENCE.test(reference) || !MOMO_TRANSACTION_ID.test(transactionId)) {
+    throw new MinuteAccountError("INVALID_PAYMENT_REPORT", "Mã đơn hoặc mã giao dịch MoMo không hợp lệ.");
+  }
+  const { db, order } = refs(uid);
+  const receipt = db.collection("server_momo_receipts").doc(transactionId);
+  const result = await db.runTransaction(async tx => {
+    const [orderDoc, receiptDoc] = await Promise.all([tx.get(order), tx.get(receipt)]);
+    const pending = orderDoc.data() as MinuteOrder | undefined;
+    if (!pending || pending.reference !== reference || pending.paidAt || receiptDoc.exists) {
+      return new MinuteAccountError("PAYMENT_ALREADY_HANDLED", "Đơn đã được xử lý hoặc mã giao dịch đã được sử dụng.", 409);
+    }
+    if (pending.reportedTransactionId === transactionId) return pending;
+    const reported = { ...pending, reportedAt: Date.now(), reportedTransactionId: transactionId };
+    tx.set(order, reported);
+    return reported;
+  });
+  if (result instanceof MinuteAccountError) throw result;
+  return result;
+}
+
 export async function adjustMinuteAccount(adminUid: string, uid: string, value: unknown) {
   if (uid === SYSTEM_ADMIN_UID) throw new MinuteAccountError("ADMIN_UNLIMITED", "Tài khoản quản trị luôn không giới hạn.");
   const input = value as { action?: string; packs?: number; unlimited?: boolean; reference?: string; transactionId?: string; operationId?: string } | null;
@@ -175,7 +199,7 @@ export async function adjustMinuteAccount(adminUid: string, uid: string, value: 
   const transactionId = typeof input.transactionId === "string" ? input.transactionId.trim().toUpperCase() : undefined;
   if (action === "grant" && (!Number.isSafeInteger(packs) || packs! < 1 || packs! > MAX_PACKS || typeof operationId !== "string" || !validLease.test(operationId))
     || action === "unlimited" && typeof unlimited !== "boolean"
-    || action === "approve" && (!/^EZN[A-F0-9]{12}$/.test(reference || "") || !/^[A-Z0-9_-]{5,64}$/.test(transactionId || ""))) {
+    || action === "approve" && (!MINUTE_ORDER_REFERENCE.test(reference || "") || !MOMO_TRANSACTION_ID.test(transactionId || ""))) {
     throw new MinuteAccountError("INVALID_ADJUSTMENT", "Gói hoặc mã đối soát không hợp lệ.");
   }
 
