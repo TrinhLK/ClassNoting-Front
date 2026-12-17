@@ -49,13 +49,3 @@ export function defaultMeetingTitle(meetingUrl: string, at: number = Date.now())
   const mm = String(d.getMinutes()).padStart(2, "0");
   return code ? `Họp Meet ${code} ${day}/${month} ${hh}:${mm}` : `Ghi chú họp ${day}/${month}`;
 }
-
-/**
- * Build the display bot name as "Thư ký của {userName}".
- * Falls back to email prefix / generic when name is missing.
- */
-export function buildBotName(userName?: string | null, email?: string | null): string {
-  const name = (userName || "").trim() || (email || "").split("@")[0]?.trim();
-  if (!name) return "Thư ký AI";
-  return `Thư ký của ${name}`;
-}

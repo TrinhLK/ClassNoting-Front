@@ -44,11 +44,11 @@ test.describe("API routes — health check (không cần auth)", () => {
     expect(res.status()).toBe(401);
   });
 
-  test("POST /api/bots/join đã ngừng hoạt động → 410", async ({ request }) => {
+  test("POST /api/bots/join đã gỡ → 404", async ({ request }) => {
     const res = await request.post("/api/bots/join", {
       data: { meetingUrl: "https://meet.google.com/abc-defg-hij", userId: "u1" },
     });
-    expect(res.status()).toBe(410);
+    expect(res.status()).toBe(404);
   });
 
   test("POST /api/extension/session không Authorization → 401", async ({ request }) => {

@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   detectProvider,
   validateMeetingUrl,
-  buildBotName,
   meetCodeFromUrl,
   defaultMeetingTitle,
 } from "@/app/lib/meeting-links";
@@ -34,12 +33,6 @@ describe("meeting-links (platform adapters)", () => {
 
   it("trims whitespace before matching", () => {
     expect(validateMeetingUrl("  https://meet.google.com/abc-defg-hij  ")).toBe(true);
-  });
-
-  it("builds bot name as 'Thư ký của {Tên}'", () => {
-    expect(buildBotName("Nguyen Van A")).toBe("Thư ký của Nguyen Van A");
-    expect(buildBotName("", "john@example.com")).toBe("Thư ký của john");
-    expect(buildBotName(null, null)).toBe("Thư ký AI");
   });
 
   it("meetCodeFromUrl trích mã phòng Meet", () => {

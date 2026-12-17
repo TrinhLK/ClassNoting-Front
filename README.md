@@ -148,7 +148,6 @@ File `.env.example` liệt kê **22 biến** đã được verify là đang đư
 | **Firebase** | `NEXT_PUBLIC_FIREBASE_*` (7 vars), `FIREBASE_SERVICE_ACCOUNT_KEY` | Auth + Storage |
 | **Email** | `EMAIL_USER`, `EMAIL_PASS` | Gửi task assignment |
 | **Google OAuth** | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Drive import |
-| **MeetingBaaS** | `MEETINGBAAS_API_KEY`, `MEETINGBAAS_WEBHOOK_SECRET` | Hoàn tất các phiên bot cũ |
 | **Vercel Blob** | `BLOB_READ_WRITE_TOKEN` | Alternative storage |
 | **Realtime WS** | `NEXT_PUBLIC_REALTIME_PROCESSING_SERVER` | Live transcription |
 | **App URLs** | `NEXT_PUBLIC_BASE_URL`, `NEXT_PUBLIC_APP_URL` | OAuth callbacks, email links |
@@ -188,16 +187,12 @@ demo-meet/
 │   │   ├── live/                     # Live recording list
 │   │   └── meeting/[id]/             # Meeting detail
 │   ├── api/                          # Server-side API routes
-│   │   ├── bots/                     # Endpoints cho phiên MeetingBaaS cũ
-│   │   │   ├── join/                 # POST: dispatch a bot
-│   │   │   └── status/               # GET: poll bot status
 │   │   ├── drive/                    # Google Drive import
 │   │   ├── email/                    # SMTP send (task assignment)
 │   │   ├── gemini/                   # OpenCode Go LLM (5 modes)
 │   │   ├── proxy-file/               # Proxy files (CORS workaround)
 │   │   ├── training-data/            # Export training data
 │   │   ├── upload/                   # Vercel Blob client upload
-│   │   ├── webhooks/meetingbaas/     # MeetingBaaS webhook handler
 │   │   └── zoom/                     # Zoom OAuth + recording import
 │   ├── components/                   # React components
 │   │   ├── Dashboard/                # Dashboard widgets
@@ -269,13 +264,6 @@ Tất cả dưới `/app/api/*`. **Đa số cần auth** (Firebase ID token tron
 | Method | Path | Mô tả |
 |---|---|---|
 | (client-side) | gọi trực tiếp `https://api.runpod.ai/v2/{ID}/run` | Xem [Server-local README](https://github.com/NguyenVanHung2004/Server-local-ai-meeting-assistant) |
-
-### Phiên MeetingBaaS cũ
-| Method | Path | Mô tả |
-|---|---|---|
-| `POST` | `/api/bots/join` | Trả HTTP 410 |
-| `GET` | `/api/bots/status?botId=...` | Poll bot status |
-| `POST` | `/api/webhooks/meetingbaas` | Webhook nhận khi bot xong |
 
 ### File storage
 | Method | Path | Mô tả |

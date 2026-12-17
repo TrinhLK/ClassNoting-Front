@@ -16,13 +16,6 @@ export const handlers = [
     });
   }),
 
-  http.post("https://api.meetingbaas.com/v2/bots", () => {
-    return HttpResponse.json({
-      success: true,
-      data: { bot_id: "bot_test_123" },
-    });
-  }),
-
   http.post("https://accounts.google.com/o/oauth2/v2/auth", () => {
     return HttpResponse.text("oauth-redirect");
   }),

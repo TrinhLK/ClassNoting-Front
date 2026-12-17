@@ -6,8 +6,6 @@ export const setEnv = (overrides: Record<string, string> = {}) => {
     FIREBASE_SERVICE_ACCOUNT_KEY: "fake-key",
     GOOGLE_CLIENT_ID: "test-google-client-id",
     GOOGLE_REDIRECT_URI: "http://localhost:3000/api/drive/callback",
-    MEETINGBAAS_API_KEY: "test-meetingbaas-key",
-    MEETINGBAAS_WEBHOOK_SECRET: "test-webhook-secret",
     OPEN_CODE_GO_API_KEY: "test-gemini-key",
     NEXT_PUBLIC_APP_URL: "http://localhost:3000",
   };
