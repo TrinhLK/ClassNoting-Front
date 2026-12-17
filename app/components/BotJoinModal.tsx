@@ -38,6 +38,7 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
     const [title, setTitle] = useState("");
     const [loading, setLoading] = useState(false);
     const [leaving, setLeaving] = useState(false);
+    const [stopAcknowledged, setStopAcknowledged] = useState<"cancel" | "export" | null>(null);
     const [botId, setBotId] = useState<string | null>(null);
     const [status, setStatus] = useState<BotStatus>("idle");
     const [statusDetails, setStatusDetails] = useState("Đang đợi kết nối...");
@@ -73,6 +74,7 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
         setChatMessages([]);
         setLoading(false);
         setLeaving(false);
+        setStopAcknowledged(null);
         setLiveOpened(false);
         stopRequested.current = false;
     };
@@ -114,7 +116,7 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
 
     const handleClose = () => {
         // Đóng modal nhưng giữ bot chạy nền; reset khi mở lại từ đầu
-        if (terminal) reset();
+        if (terminal && !leaving) reset();
         onClose();
     };
 
@@ -164,25 +166,31 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
     };
 
     const handleLeave = async () => {
-        if (!botId) return;
+        if (!botId || leaving || stopAcknowledged) return;
+        const stopMode = canExport ? "export" : "cancel";
+        stopRequested.current = true;
         setLeaving(true);
         try {
             const res = await fetch("/api/bots/leave", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ botId }),
+                signal: AbortSignal.timeout(15000),
             });
             if (res.ok) {
-                stopRequested.current = true;
-                setStatus("processing");
-                setStatusDetails(canExport ? "Bot đang rời phòng và kết xuất bản ghi." : "Đang dừng bot.");
+                setStopAcknowledged(stopMode);
             } else {
-                const data = await res.json().catch(() => ({}));
-                toast.error(`Không thể rời phòng: ${data.error || res.status}`);
+                stopRequested.current = false;
+                if (res.status === 409 || res.status === 504) {
+                    toast.info("Dịch vụ chưa xác nhận lệnh dừng. EzNoting đang kiểm tra trạng thái bot.");
+                } else {
+                    toast.error("Không gửi được lệnh dừng bot. Vui lòng thử lại.");
+                }
             }
         } catch (e) {
+            stopRequested.current = false;
             console.error(e);
-            toast.error("Lỗi kết nối server.");
+            toast.info("Chưa nhận được xác nhận dừng. EzNoting đang kiểm tra trạng thái bot.");
         } finally {
             setLeaving(false);
         }
@@ -343,8 +351,6 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
                                 if (onUpdate) onUpdate();
                             }, 1500);
                         }
-                    } else if (stopRequested.current) {
-                        return;
                     } else if (data.errorCode) {
                         setStatus("processing");
                         setStatusDetails(botFailureMessage(data.errorCode));
@@ -359,7 +365,9 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
                         setStatusDetails("Bot đang chờ Google Meet cho phép vào phòng. Hãy nhờ chủ trì kiểm tra yêu cầu tham gia.");
                     } else if (["joining", "joining_call", "pending", "queued", "retrying"].includes(data.status)) {
                         setStatus("joining");
-                        setStatusDetails(data.status === "retrying" ? "Dịch vụ đang thử kết nối lại." : "Bot đang mở link cuộc họp.");
+                        setStatusDetails(data.status === "retrying"
+                            ? "Dịch vụ đang thử kết nối lại."
+                            : data.status === "joining_call" ? "Bot đang mở link cuộc họp." : "Dịch vụ đang chuẩn bị bot.");
                     } else if (["transcribing", "processing", "recording_succeeded", "awaiting_reconciliation"].includes(data.status)) {
                         setStatus("processing");
                         setStatusDetails(data.status === "transcribing" ? "Đang chuyển giọng nói thành văn bản." : "Đang chuẩn bị bản ghi.");
@@ -387,6 +395,8 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
         };
     }, [botId, terminal, user, onClose, onUpdate, toast]);
 
+    const stopping = !terminal && stopAcknowledged !== null;
+    const waitingForStop = stopping && (stopAcknowledged === "cancel" || status !== "processing");
 
     return (
         <Modal
@@ -414,10 +424,16 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
 
                         <div>
                             <h3 className="text-xl font-bold text-slate-800">
-                                {BOT_STATUS_LABELS[status]}
+                                {waitingForStop
+                                    ? stopAcknowledged === "cancel" ? "Đã gửi lệnh hủy" : "Đã gửi lệnh rời phòng"
+                                    : BOT_STATUS_LABELS[status]}
                             </h3>
-                            {status !== "completed" && <p role="status" className="text-slate-600 font-medium mt-2">{statusDetails}</p>}
-                            {status === "waiting" && (
+                            {status !== "completed" && (
+                                <p role="status" className="text-slate-600 font-medium mt-2">
+                                    {waitingForStop ? "Đang chờ dịch vụ xác nhận bot đã dừng. Bạn có thể đóng cửa sổ này." : statusDetails}
+                                </p>
+                            )}
+                            {!stopping && status === "waiting" && (
                                 <p className="text-sm text-slate-500 mt-2">
                                     {authenticatedJoin ? "Yêu cầu có thể hiện theo tên tài khoản Google của bot." : `Tên khách: “${botName}”.`}
                                     {" "}Bot chờ tối đa {BOT_WAITING_ROOM_TIMEOUT_SECONDS / 60} phút ở bước này.
@@ -481,9 +497,9 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
 
                     <div className="flex flex-col sm:flex-row gap-2">
                         {terminal && status !== "completed" && (
-                            <Button onClick={reset} className="flex-1">Quay lại link cuộc họp</Button>
+                            <Button onClick={reset} disabled={leaving} className="flex-1">Quay lại link cuộc họp</Button>
                         )}
-                        {(canExport || ["joining", "waiting", "connected"].includes(status)) && (
+                        {!stopping && (canExport || ["joining", "waiting", "connected"].includes(status)) && (
                             <Button variant="danger" onClick={handleLeave} loading={leaving} className="flex-1" leftIcon={<LogOut className="w-4 h-4" />}>
                                 {canExport ? "Rời phòng & kết xuất" : status === "connected" ? "Rời phòng" : "Hủy yêu cầu tham gia"}
                             </Button>
@@ -493,7 +509,7 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
                                 onClick={handleClose}
                                 className="text-slate-400 hover:text-slate-600 text-sm hover:underline py-2"
                             >
-                                Ẩn xuống nền (Bot vẫn chạy)
+                                {stopping ? "Về danh sách cuộc họp" : "Ẩn xuống nền (Bot vẫn chạy)"}
                             </button>
                         )}
                     </div>

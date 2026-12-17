@@ -20,9 +20,10 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: "Server missing API Key" }, { status: 500 });
         }
 
-        const response = await fetch(`https://api.meetingbaas.com/v2/bots/${botId}/leave`, {
+        const response = await fetch(`https://api.meetingbaas.com/v2/bots/${encodeURIComponent(botId)}/leave`, {
             method: "POST",
             headers: { "x-meeting-baas-api-key": apiKey },
+            signal: AbortSignal.timeout(10000),
         });
 
         if (!response.ok) {
@@ -33,6 +34,9 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: true });
     } catch (error) {
         console.error("[Leave] Error:", error);
+        if (error instanceof Error && error.name === "TimeoutError") {
+            return NextResponse.json({ error: "Chưa nhận được xác nhận lệnh dừng bot." }, { status: 504 });
+        }
         const details = error instanceof Error ? error.message : String(error);
         return NextResponse.json({ error: "Internal Error", details }, { status: 500 });
     }
