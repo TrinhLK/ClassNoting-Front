@@ -164,9 +164,11 @@ describe("POST /api/bots/join — validate input + MeetingBaas call (bug 3.5)", 
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.provider).toBe("meet");
+    expect(body.authenticatedJoin).toBe(false);
     const [, calledOpts] = fetchMock.mock.calls[0];
     const sent = JSON.parse(calledOpts.body);
     expect(sent.meet_config).toBeUndefined();
+    expect(sent.timeout_config.waiting_room_timeout).toBe(180);
     expect(sent.bot_name).toBe("Thư ký của Tran Thi B");
     expect(sent.webhook_url).toContain("/api/webhooks/meetingbaas");
   });
@@ -185,11 +187,12 @@ describe("POST /api/bots/join — validate input + MeetingBaas call (bug 3.5)", 
     });
     const res = await POST(req);
     expect(res.status).toBe(200);
+    expect((await res.json()).authenticatedJoin).toBe(true);
     const [, calledOpts] = fetchMock.mock.calls[0];
     const sent = JSON.parse(calledOpts.body);
     expect(sent.meet_config).toMatchObject({
       email_group: "bots@congty.com",
-      fallback: "anonymous",
+      fallback: "fail",
     });
     expect(sent.meet_config.credential_id).toBeUndefined();
   });
@@ -233,6 +236,6 @@ describe("POST /api/bots/join — validate input + MeetingBaas call (bug 3.5)", 
     const res = await POST(req);
     expect(res.status).toBe(502);
     const body = await res.json();
-    expect(body.error).toBe("Failed to join meeting");
+    expect(body.error).toBe("Không thể gửi bot đến cuộc họp.");
   });
 });

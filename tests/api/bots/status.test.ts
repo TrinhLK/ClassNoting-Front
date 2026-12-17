@@ -78,6 +78,30 @@ describe("GET /api/bots/status — speaker + chat live", () => {
     ]);
   });
 
+  it.each([
+    ["EXITING_MEETING_BEFORE_RECORD", "Bot đã dừng trước khi bắt đầu ghi âm."],
+    ["TIMEOUT_WAITING_TO_START", "Bot đã hết thời gian chờ vào phòng."],
+    ["MEET_LOGIN_REQUIRED", "Phòng yêu cầu đăng nhập Google."],
+  ])("trả nguyên nhân kết thúc phiên %s", async (errorCode, message) => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: { status: "failed", error_code: errorCode } }),
+    });
+    const body = await (await GET(getReq())).json();
+    expect(body).toMatchObject({ status: "failed", errorCode, error: expect.stringContaining(message) });
+    expect(body.shouldSave).toBeUndefined();
+  });
+
+  it("giữ trạng thái phòng chờ để tiếp tục theo dõi", async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: { status: "in_waiting_room" } }),
+    });
+    const body = await (await GET(getReq())).json();
+    expect(body).toMatchObject({ status: "in_waiting_room", saved: false });
+    expect(body.error).toBeUndefined();
+  });
+
   it("đính kèm provider/botId/chatMessages vào meetingData khi completed", async () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,

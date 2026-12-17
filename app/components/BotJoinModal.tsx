@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, useMemo } from 'react';
-import { Bot, Link as LinkIcon, CheckCircle, Video, Users, MessageSquare, LogOut, Tag } from 'lucide-react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { AlertCircle, Bot, Link as LinkIcon, CheckCircle, Video, Users, MessageSquare, LogOut, Tag } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useGlobalUI } from '../context/GlobalUIProvider';
 import { storage } from "@/app/lib/firebase";
@@ -9,13 +9,27 @@ import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { saveMeeting, Meeting, ChatMessage, MeetingParticipant } from "@/app/lib/db";
 import { MEETING_STATUS } from "../lib/constants";
 import { buildBotName, detectProvider, validateMeetingUrl } from "../lib/meeting-links";
+import { BOT_WAITING_ROOM_TIMEOUT_SECONDS, botFailureMessage } from "../lib/bot-join-status";
 import Modal from "./ui/Modal";
 import Input from "./ui/Input";
 import Select from "./ui/Select";
 import Button from "./ui/Button";
 import Spinner from "./ui/Spinner";
 
-type BotStatus = "idle" | "joining" | "waiting" | "recording" | "processing" | "completed";
+type BotStatus = "idle" | "joining" | "waiting" | "connected" | "recording" | "paused" | "processing" | "completed" | "failed" | "cancelled";
+
+const BOT_STATUS_LABELS: Record<BotStatus, string> = {
+    idle: "",
+    joining: "Đang kết nối Google Meet",
+    waiting: "Đang chờ vào phòng",
+    connected: "Bot đã vào phòng",
+    recording: "Bot đã vào phòng",
+    paused: "Bot đã vào phòng",
+    processing: "Đang xử lý",
+    completed: "Hoàn tất!",
+    failed: "Bot gặp lỗi",
+    cancelled: "Đã dừng bot",
+};
 
 export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: boolean; onClose: () => void; onUpdate?: () => void }) {
     const { user } = useAuth();
@@ -25,8 +39,14 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
     const [loading, setLoading] = useState(false);
     const [leaving, setLeaving] = useState(false);
     const [botId, setBotId] = useState<string | null>(null);
-    const [status, setStatus] = useState<BotStatus>("idle"); // idle, joining, waiting, recording, processing, completed
-    const [statusDetails, setStatusDetails] = useState<string>("Đang đợi kết nối...");
+    const [status, setStatus] = useState<BotStatus>("idle");
+    const [statusDetails, setStatusDetails] = useState("Đang đợi kết nối...");
+    const [pollWarning, setPollWarning] = useState(false);
+    const [errorCode, setErrorCode] = useState<string>();
+    const [authenticatedJoin, setAuthenticatedJoin] = useState(false);
+    const stopRequested = useRef(false);
+    const terminal = status === "completed" || status === "failed" || status === "cancelled";
+    const canExport = status === "recording" || status === "paused";
     const [language, setLanguage] = useState<"vi" | "en">("vi");
     const [objectives, setObjectives] = useState("");
     const [googleEmailGroup, setGoogleEmailGroup] = useState("");
@@ -47,18 +67,21 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
         setBotId(null);
         setStatus("idle");
         setStatusDetails("Đang đợi kết nối...");
+        setPollWarning(false);
+        setErrorCode(undefined);
         setParticipants([]);
         setChatMessages([]);
         setLoading(false);
         setLeaving(false);
         setLiveOpened(false);
+        stopRequested.current = false;
     };
 
     // Hỏi backend có phiên extension nào đang live cho link này không.
     // Có → tự mở tab live song song (ai nói gì + chat trực tiếp).
     // Không → chỉ có bot ghi, biên bản vẫn đầy đủ sau khi họp xong.
     useEffect(() => {
-        if (!botId || !openLiveParallel || liveOpened || !user) return;
+        if (!botId || terminal || !openLiveParallel || liveOpened || !user) return;
         let cancelled = false;
         const check = async () => {
             try {
@@ -87,11 +110,11 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
             cancelled = true;
             clearInterval(timer);
         };
-    }, [botId, openLiveParallel, liveOpened, user, meetingUrl, toast]);
+    }, [botId, terminal, openLiveParallel, liveOpened, user, meetingUrl, toast]);
 
     const handleClose = () => {
         // Đóng modal nhưng giữ bot chạy nền; reset khi mở lại từ đầu
-        if (status === "completed") reset();
+        if (terminal) reset();
         onClose();
     };
 
@@ -122,10 +145,11 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
             });
 
             const data = await res.json();
-            if (res.ok && data.success) {
+            if (res.ok && data.success && data.botId) {
                 setBotId(data.botId);
-                setStatus("waiting");
-                toast.success("Bot đã nhận lệnh! Đang theo dõi trạng thái...");
+                setAuthenticatedJoin(data.authenticatedJoin === true);
+                setStatusDetails("Bot đang mở link cuộc họp.");
+                setLoading(false);
             } else {
                 toast.error(`Lỗi: ${data.error || "Không thể mời bot"}`);
                 setLoading(false);
@@ -149,9 +173,9 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
                 body: JSON.stringify({ botId }),
             });
             if (res.ok) {
-                toast.info("Đã gửi lệnh rời phòng. Đang kết xuất biên bản...");
+                stopRequested.current = true;
                 setStatus("processing");
-                setStatusDetails("Bot đang rời phòng và kết xuất...");
+                setStatusDetails(canExport ? "Bot đang rời phòng và kết xuất bản ghi." : "Đang dừng bot.");
             } else {
                 const data = await res.json().catch(() => ({}));
                 toast.error(`Không thể rời phòng: ${data.error || res.status}`);
@@ -166,34 +190,38 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
 
     // Polling Effect
     useEffect(() => {
-        if (!botId || status === 'completed') return;
+        if (!botId || !user || terminal) return;
+        let cancelled = false;
+        let timer: ReturnType<typeof setTimeout>;
+        let consecutiveErrors = 0;
+        const controller = new AbortController();
 
         const checkStatus = async () => {
             try {
-                if (!user) {
-                    return;
-                }
-
-                const res = await fetch(`/api/bots/status?botId=${botId}&userId=${user.uid}`);
+                const params = new URLSearchParams({ botId, userId: user.uid });
+                const res = await fetch(`/api/bots/status?${params}`, { signal: controller.signal, cache: "no-store" });
+                if (cancelled) return;
 
                 if (!res.ok) {
-                    const text = await res.text();
-                    try {
-                        const err = JSON.parse(text);
-                        console.error("[Polling] Failed JSON:", res.status, err);
-                    } catch (e) {
-                        console.error("[Polling] Failed Raw:", res.status, text);
+                    if (res.status === 404) {
+                        setPollWarning(false);
+                        setStatus("failed");
+                        setStatusDetails("Không tìm thấy phiên bot trên dịch vụ ghi âm.");
+                        return;
                     }
-                    return;
+                    throw new Error(`Bot status HTTP ${res.status}`);
                 }
 
                 const data = await res.json();
+                if (cancelled) return;
+                consecutiveErrors = 0;
+                setPollWarning(false);
 
                 if (data.status === 'failed' || data.error) {
-                    setStatus("idle");
-                    // Hiển thị lỗi từ server nếu có
-                    toast.error(data.error || "Bot không thể tham gia cuộc họp.");
-                    setBotId(null);
+                    const cancelledByUser = stopRequested.current && data.errorCode === "EXITING_MEETING_BEFORE_RECORD";
+                    setStatus(cancelledByUser ? "cancelled" : "failed");
+                    setStatusDetails(data.error || "Bot không thể tham gia cuộc họp.");
+                    setErrorCode(cancelledByUser ? undefined : data.errorCode);
                     return;
                 }
 
@@ -315,35 +343,49 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
                                 if (onUpdate) onUpdate();
                             }, 1500);
                         }
-                    } else if (data.status === 'in_call_recording') {
+                    } else if (stopRequested.current) {
+                        return;
+                    } else if (data.errorCode) {
+                        setStatus("processing");
+                        setStatusDetails(botFailureMessage(data.errorCode));
+                    } else if (data.status === "in_call_recording" || data.status === "recording_resumed") {
                         setStatus("recording");
-                        setStatusDetails("Bot đang ghi âm...");
-                    } else if (data.status === 'joining') {
+                        setStatusDetails("Đang ghi âm cuộc họp.");
+                    } else if (data.status === "in_call_not_recording" || data.status === "recording_paused") {
+                        setStatus(data.status === "recording_paused" ? "paused" : "connected");
+                        setStatusDetails(data.status === "recording_paused" ? "Đang tạm dừng ghi âm." : "Đang chuẩn bị ghi âm.");
+                    } else if (data.status === "in_waiting_room" || data.status === "in_waiting_for_host") {
+                        setStatus("waiting");
+                        setStatusDetails("Bot đang chờ Google Meet cho phép vào phòng. Hãy nhờ chủ trì kiểm tra yêu cầu tham gia.");
+                    } else if (["joining", "joining_call", "pending", "queued", "retrying"].includes(data.status)) {
                         setStatus("joining");
-                        setStatusDetails("Bot đang vào phòng...");
-                    } else if (data.status === 'transcribing') {
-                        setStatus("waiting");
-                        setStatusDetails("Đang chuyển đổi giọng nói thành văn bản...");
-                    } else if (data.status === 'processing') {
-                        setStatus("waiting");
-                        setStatusDetails("Đang xử lý dữ liệu...");
-                    } else {
-                        setStatusDetails(`Trạng thái: ${data.status}`);
+                        setStatusDetails(data.status === "retrying" ? "Dịch vụ đang thử kết nối lại." : "Bot đang mở link cuộc họp.");
+                    } else if (["transcribing", "processing", "recording_succeeded", "awaiting_reconciliation"].includes(data.status)) {
+                        setStatus("processing");
+                        setStatusDetails(data.status === "transcribing" ? "Đang chuyển giọng nói thành văn bản." : "Đang chuẩn bị bản ghi.");
+                    } else if (data.status === "recording_failed") {
+                        setStatus("processing");
+                        setStatusDetails("Đang xác nhận nguyên nhân bot dừng ghi âm.");
                     }
                 }
             } catch (err) {
-                console.error("[Polling] Error:", err);
+                if (!cancelled) {
+                    console.error("[Polling] Error:", err);
+                    consecutiveErrors += 1;
+                    if (consecutiveErrors >= 3) setPollWarning(true);
+                }
+            } finally {
+                if (!cancelled) timer = setTimeout(checkStatus, 5000);
             }
         };
 
-        // Call immediately
         checkStatus();
-
-        // Then interval
-        const interval = setInterval(checkStatus, 5000);
-
-        return () => clearInterval(interval);
-    }, [botId, status, user, onClose, toast]);
+        return () => {
+            cancelled = true;
+            controller.abort();
+            clearTimeout(timer);
+        };
+    }, [botId, terminal, user, onClose, onUpdate, toast]);
 
 
     return (
@@ -358,7 +400,9 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
             {botId ? (
                 <div className="space-y-5 py-2">
                     <div className="text-center space-y-3">
-                        {status === 'completed' ? (
+                        {status === 'failed' ? (
+                            <AlertCircle className="w-10 h-10 text-red-600 mx-auto" />
+                        ) : terminal ? (
                             <div className="w-20 h-20 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
                                 <CheckCircle className="w-10 h-10" />
                             </div>
@@ -370,12 +414,18 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
 
                         <div>
                             <h3 className="text-xl font-bold text-slate-800">
-                                {status === 'completed' ? "Hoàn tất!" : "Bot đang làm việc"}
+                                {BOT_STATUS_LABELS[status]}
                             </h3>
-                            <p className="text-slate-500 font-medium mt-2 animate-pulse">
-                                {statusDetails}
-                            </p>
+                            {status !== "completed" && <p role="status" className="text-slate-600 font-medium mt-2">{statusDetails}</p>}
+                            {status === "waiting" && (
+                                <p className="text-sm text-slate-500 mt-2">
+                                    {authenticatedJoin ? "Yêu cầu có thể hiện theo tên tài khoản Google của bot." : `Tên khách: “${botName}”.`}
+                                    {" "}Bot chờ tối đa {BOT_WAITING_ROOM_TIMEOUT_SECONDS / 60} phút ở bước này.
+                                </p>
+                            )}
+                            {pollWarning && <p role="status" className="text-sm text-amber-700 mt-2">Tạm thời chưa cập nhật được trạng thái. EzNoting đang thử lại.</p>}
                             <p className="text-xs text-slate-400 mt-1 font-mono">ID: {botId.split('-')[0]} · {botName}</p>
+                            {errorCode && <p className="text-xs text-slate-500 mt-1 font-mono break-words">{errorCode}</p>}
                         </div>
 
                         {status === 'recording' && (
@@ -387,7 +437,7 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
                     </div>
 
                     {/* Live: người tham gia + chat (chỉ đọc) */}
-                    {(status === 'recording' || status === 'waiting') && (
+                    {(canExport || status === 'connected') && (
                         <div className="grid md:grid-cols-2 gap-3">
                             <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/50">
                                 <p className="text-xs font-bold uppercase text-slate-500 mb-2 flex items-center gap-1.5">
@@ -430,12 +480,15 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
                     )}
 
                     <div className="flex flex-col sm:flex-row gap-2">
-                        {status !== 'completed' && (status === 'recording' || status === 'waiting') && (
+                        {terminal && status !== "completed" && (
+                            <Button onClick={reset} className="flex-1">Quay lại link cuộc họp</Button>
+                        )}
+                        {(canExport || ["joining", "waiting", "connected"].includes(status)) && (
                             <Button variant="danger" onClick={handleLeave} loading={leaving} className="flex-1" leftIcon={<LogOut className="w-4 h-4" />}>
-                                Rời phòng & kết xuất
+                                {canExport ? "Rời phòng & kết xuất" : status === "connected" ? "Rời phòng" : "Hủy yêu cầu tham gia"}
                             </Button>
                         )}
-                        {status !== 'completed' && (
+                        {!terminal && (
                             <button
                                 onClick={handleClose}
                                 className="text-slate-400 hover:text-slate-600 text-sm hover:underline py-2"
@@ -510,8 +563,7 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
                         />
                     </div>
                     <p className="text-[11px] text-slate-500 -mt-2">
-                        Họp mở: để trống cả hai để bot vào như khách. Họp Workspace/Edu khóa guest:
-                        điền email group hoặc credential của tài khoản Google đã liên kết (SAML SSO).
+                        Để trống để dùng cấu hình mặc định. Với phòng nội bộ, có thể chọn nhóm email hoặc ID tài khoản Google đã liên kết (SAML SSO).
                     </p>
 
                     <label className="flex items-start gap-2.5 p-3 rounded-xl border border-emerald-200 bg-emerald-50 cursor-pointer">
@@ -531,11 +583,11 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
                     </label>
 
                     <div className="text-xs text-slate-600 bg-indigo-50 p-3 rounded-xl border border-indigo-100 leading-relaxed">
-                        <span className="font-semibold text-indigo-700">Cách tham gia:</span> bot vào phòng với tên <span className="font-bold">“{botName}”</span> (theo tài khoản {user?.email || "đang đăng nhập"}).
+                        Bot dùng tên <span className="font-bold">“{botName}”</span> khi vào như khách. Với tài khoản Google liên kết, chủ trì nên kiểm tra cả tên của tài khoản đó.
                         Khung chat trong phòng <span className="font-semibold">chỉ đọc</span> — bạn nhắn trực tiếp trong Google Meet, bot tự lưu lại.
                     </div>
                     <p className="text-xs text-slate-500 italic">
-                        * Bot sẽ tự động rời phòng khi kết thúc. Nhớ báo host duyệt “{botName}” vào phòng.
+                        Nếu phòng cần duyệt, hãy báo chủ trì kiểm tra yêu cầu tham gia.
                     </p>
                     <div className="text-[11px] sm:text-xs text-slate-600 bg-blue-50 p-3 rounded-xl border border-blue-100 leading-relaxed mt-2">
                         <span className="font-semibold text-blue-700">Lưu ý cho Google Workspace/Edu:</span> Nếu bot không thể tham gia, quản trị viên có thể cần cấp quyền. <a href="https://guide.fireflies.ai/articles/7581948912-how-to-invite-fireflies-to-google-meet-meetings" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:text-blue-800 hover:underline font-medium">Xem hướng dẫn</a>

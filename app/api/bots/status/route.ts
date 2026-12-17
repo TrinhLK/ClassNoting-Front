@@ -6,6 +6,7 @@ import { MEETING_STATUS } from '@/app/lib/constants';
 import { detectProvider } from '@/app/lib/meeting-links';
 import { meetingIdFor } from '@/app/lib/ext-sessions';
 import { mergeMeetingDocs } from '@/app/lib/meeting-merge';
+import { botFailureMessage } from '@/app/lib/bot-join-status';
 
 // Force dynamic
 export const dynamic = 'force-dynamic';
@@ -61,8 +62,10 @@ export async function GET(req: Request) {
         }
 
         // 1. Check MeetingBaas Status
-        const response = await fetch(`https://api.meetingbaas.com/v2/bots/${botId}`, {
-            headers: { "x-meeting-baas-api-key": apiKey }
+        const response = await fetch(`https://api.meetingbaas.com/v2/bots/${encodeURIComponent(botId)}`, {
+            headers: { "x-meeting-baas-api-key": apiKey },
+            cache: 'no-store',
+            signal: AbortSignal.timeout(10000),
         });
 
         if (!response.ok) {
@@ -77,6 +80,11 @@ export async function GET(req: Request) {
             return NextResponse.json({ status: "error", error: "Invalid BaaS Response" });
         }
         const status = botData.status;
+
+        if (status === 'failed' || status === 'fatal' || status === 'error') {
+            const errorCode = typeof botData.error_code === 'string' ? botData.error_code : undefined;
+            return NextResponse.json({ status: 'failed', errorCode, error: botFailureMessage(errorCode) });
+        }
 
         // 1b. Merge live state (chat + participants) cached via webhook.
         let liveChat: ChatMessage[] = [];
@@ -232,6 +240,9 @@ export async function GET(req: Request) {
         // Return current status if not complete (kèm speaker + chat live)
         return NextResponse.json({
             status: status,
+            errorCode: status === 'bot_rejected' || status === 'waiting_room_timeout' || status === 'invalid_meeting_url'
+                ? status
+                : undefined,
             saved: false,
             participants: participants.length ? participants : liveParticipants,
             speakers: speakersRaw,

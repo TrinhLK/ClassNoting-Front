@@ -29,6 +29,7 @@ export default function DashboardPage() {
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [isDriveModalOpen, setIsDriveModalOpen] = useState(false);
   const [isBotModalOpen, setIsBotModalOpen] = useState(false);
+  const closeBotModal = useCallback(() => setIsBotModalOpen(false), []);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const submittingRetries = useRef(new Set<string>());
 
@@ -167,7 +168,7 @@ export default function DashboardPage() {
       />
       <BotJoinModal
         isOpen={isBotModalOpen}
-        onClose={() => setIsBotModalOpen(false)}
+        onClose={closeBotModal}
         onUpdate={triggerRefresh}
       />
 

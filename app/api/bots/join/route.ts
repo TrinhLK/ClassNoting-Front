@@ -3,6 +3,7 @@ import { verifyExtensionAuth } from "@/app/lib/extension-auth";
 import { getMinuteBalance } from "@/app/lib/minute-account";
 import { checkRateLimit } from '@/app/lib/rate-limit';
 import { buildBotName, detectProvider } from '@/app/lib/meeting-links';
+import { BOT_WAITING_ROOM_TIMEOUT_SECONDS, botFailureMessage } from '@/app/lib/bot-join-status';
 
 export async function POST(req: Request) {
     const auth = await verifyExtensionAuth(req);
@@ -85,7 +86,7 @@ export async function POST(req: Request) {
                 }
             },
             timeout_config: {
-                waiting_room_timeout: 600,
+                waiting_room_timeout: BOT_WAITING_ROOM_TIMEOUT_SECONDS,
                 no_one_joined_timeout: 600,
                 silence_timeout: 600
             },
@@ -104,12 +105,14 @@ export async function POST(req: Request) {
         // đã liên kết (SAML SSO). email_group ưu tiên hơn credential_id (theo docs
         // MeetingBaaS). Không có credential → join ẩn danh như khách (họp mở vẫn chạy).
         // Bỏ qua meet_config khi không có credential để giữ hành vi ẩn danh hiện tại.
-        const googleCredentialIdFinal =
-            (googleCredentialId || "").trim() || process.env.MEETINGBAAS_GOOGLE_CREDENTIAL_ID?.trim();
-        const googleEmailGroupFinal =
-            (googleEmailGroup || "").trim() || process.env.MEETINGBAAS_MEET_EMAIL_GROUP?.trim();
+        const requestedCredential = typeof googleCredentialId === "string" ? googleCredentialId.trim() : "";
+        const requestedGroup = typeof googleEmailGroup === "string" ? googleEmailGroup.trim() : "";
+        const googleEmailGroupFinal = requestedGroup ||
+            (!requestedCredential ? process.env.MEETINGBAAS_MEET_EMAIL_GROUP?.trim() : undefined);
+        const googleCredentialIdFinal = requestedCredential || process.env.MEETINGBAAS_GOOGLE_CREDENTIAL_ID?.trim();
+        const authenticatedJoin = Boolean(googleEmailGroupFinal || googleCredentialIdFinal);
         if (googleEmailGroupFinal || googleCredentialIdFinal) {
-            const meetConfig: Record<string, unknown> = { fallback: "anonymous" };
+            const meetConfig: Record<string, unknown> = { fallback: "fail" };
             if (googleEmailGroupFinal) meetConfig.email_group = googleEmailGroupFinal;
             else if (googleCredentialIdFinal) meetConfig.credential_id = googleCredentialIdFinal;
             body.meet_config = meetConfig;
@@ -134,7 +137,7 @@ export async function POST(req: Request) {
             }
             console.error("MeetingBaas Error:", response.status, errorDetails);
             return NextResponse.json({
-                error: "Failed to join meeting",
+                error: errorDetails?.code ? botFailureMessage(errorDetails.code) : "Không thể gửi bot đến cuộc họp.",
                 details: errorDetails,
                 statusCode: response.status
             }, { status: response.status });
@@ -147,6 +150,7 @@ export async function POST(req: Request) {
             botId: data.data.bot_id,
             provider,
             botName: finalBotName,
+            authenticatedJoin,
         });
 
     } catch (error: any) {
