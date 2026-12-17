@@ -6,6 +6,8 @@ import { mockMeeting } from "@/tests/helpers/fixtures";
 import { MEETING_STATUS } from "@/app/lib/constants";
 
 vi.mock("lucide-react", () => ({
+  ChevronLeft: () => <svg />,
+  ChevronRight: () => <svg />,
   Calendar: () => <svg data-testid="icon-calendar" />,
   Search: () => <svg data-testid="icon-search" />,
   Trash2: () => <svg data-testid="icon-trash" />,
@@ -201,8 +203,11 @@ describe("MeetingListView", () => {
     await user.type(screen.getByLabelText("search"), "cũ");
     expect(screen.getByTestId("meeting-card")).toHaveAttribute("data-id", "23");
     await user.clear(screen.getByLabelText("search"));
-    await user.click(screen.getByRole("button", { name: "Tải thêm" }));
-    expect(screen.getAllByTestId("meeting-card")).toHaveLength(24);
+    await user.click(screen.getByRole("button", { name: "Trang sau" }));
+    expect(screen.getAllByTestId("meeting-card")).toHaveLength(4);
+    expect(screen.getAllByTestId("meeting-card")[0]).toHaveAttribute("data-id", "20");
+    await user.click(screen.getByRole("button", { name: "Trang trước" }));
+    expect(screen.getAllByTestId("meeting-card")).toHaveLength(20);
   });
 
   it("Bỏ chọn gọi onClearSelection thay vì toggle select all (fix #3)", async () => {

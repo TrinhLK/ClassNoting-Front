@@ -1,48 +1,97 @@
 "use client";
 
-import React, { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   Database, Play, Pause, DownloadCloud, Clock,
-  ChevronRight, Calendar, Rocket, Info, User, History,
-  Activity
+  ChevronRight, Rocket, History
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useGlobalUI } from "../context/GlobalUIProvider";
-import { getAllTrainingSamples, TrainingDataSample } from "../lib/trainingData";
+import { getAllTrainingSamples, getTrainingSampleCount, getTrainingSamplePage, type TrainingCursor, type TrainingDataSample } from "../lib/trainingData";
 import AppShell from "../components/AppShell";
 import Spinner from "../components/ui/Spinner";
+import Pagination from "../components/ui/Pagination";
 
 export default function TrainingDataPage() {
   const { user, loading } = useAuth();
-  const { toast } = useGlobalUI();
   const router = useRouter();
+  useEffect(() => {
+    if (!loading && !user) router.push("/");
+  }, [user, loading, router]);
+  if (loading) return <div className="p-8 text-center"><Spinner /></div>;
+  return user ? <TrainingSamples key={user.uid} /> : null;
+}
+
+function TrainingSamples() {
+  const { toast } = useGlobalUI();
 
   const [samples, setSamples] = useState<TrainingDataSample[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(false);
+  const [page, setPage] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const [next, setNext] = useState<TrainingCursor>();
+  const [pageError, setPageError] = useState(false);
+  const [total, setTotal] = useState<number>();
+  const [exporting, setExporting] = useState(false);
+  const cursors = useRef<Array<TrainingCursor | undefined>>([]);
   const [isTraining, setIsTraining] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
-  const [showDocs, setShowDocs] = useState(false);
-
-  // Audio playback state
   const [playingId, setPlayingId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
-    if (!loading && !user) {
-      router.push("/");
-      return;
-    }
-    if (user) {
-      fetchData();
-    }
-  }, [user, loading]);
+    let active = true;
+    void getTrainingSampleCount().then(count => {
+      if (active) setTotal(count);
+    }).catch(() => { if (active) setTotal(undefined); });
+    return () => { active = false; };
+  }, []);
 
-  const fetchData = async () => {
+  useEffect(() => {
+    let active = true;
     setIsLoadingData(true);
-    const data = await getAllTrainingSamples();
-    setSamples(data);
-    setIsLoadingData(false);
+    setPageError(false);
+    setNext(undefined);
+    void getTrainingSamplePage(cursors.current[page]).then(data => {
+      if (!active) return;
+      setSamples(data.samples);
+      setNext(data.next);
+    }).catch(() => { if (active) setPageError(true); })
+      .finally(() => { if (active) setIsLoadingData(false); });
+    return () => { active = false; };
+  }, [page, retry]);
+
+  useEffect(() => () => { audioRef.current?.pause(); }, []);
+
+  const changePage = (target: number) => {
+    if (target > page) {
+      if (!next) return;
+      cursors.current[target] = next;
+    }
+    audioRef.current?.pause();
+    setPlayingId(null);
+    setPage(target);
+  };
+
+  const exportSamples = async () => {
+    setExporting(true);
+    try {
+      const allSamples = await getAllTrainingSamples();
+      if (!allSamples.length) {
+        toast.error("Không có dữ liệu để xuất.");
+        return;
+      }
+      const blob = new Blob([allSamples.map(sample => JSON.stringify(sample)).join("\n")], { type: "application/jsonl" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `training_data_${Date.now()}.jsonl`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch {
+      toast.error("Không thể xuất dữ liệu huấn luyện.");
+    } finally { setExporting(false); }
   };
 
   const togglePlay = (sample: TrainingDataSample) => {
@@ -71,19 +120,6 @@ export default function TrainingDataPage() {
     });
   };
 
-  // Helper tính toán thống kê
-  const getStats = () => {
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const oneWeekAgo = today - (7 * 24 * 60 * 60 * 1000);
-
-    return {
-      total: samples.length,
-      today: samples.filter(s => s.created_at >= today).length,
-      thisWeek: samples.filter(s => s.created_at >= oneWeekAgo).length,
-    };
-  };
-
   // Helper nhóm dữ liệu theo ngày
   const getGroupedSamples = () => {
     const groups: Record<string, TrainingDataSample[]> = {};
@@ -97,40 +133,6 @@ export default function TrainingDataPage() {
     return groups;
   };
 
-  // Giả lập dữ liệu cho Heatmap (52 tuần)
-  const renderHeatmap = () => {
-    const days = 7 * 20; // Hiển thị 20 tuần gần đây cho gọn
-    const heatmapData = [];
-    const now = new Date();
-
-    for (let i = days; i >= 0; i--) {
-      const d = new Date(now.getTime() - (i * 24 * 60 * 60 * 1000));
-      const dateStr = d.toDateString();
-      const count = samples.filter(s => new Date(s.created_at).toDateString() === dateStr).length;
-      heatmapData.push({ count, date: d });
-    }
-
-    return (
-      <div className="flex flex-wrap gap-[3px] md:gap-[4px]">
-        {heatmapData.map((day, idx) => {
-          let bgColor = "bg-slate-100";
-          if (day.count > 0) bgColor = "bg-emerald-200";
-          if (day.count > 5) bgColor = "bg-emerald-400";
-          if (day.count > 10) bgColor = "bg-emerald-600";
-
-          return (
-            <div
-              key={idx}
-              title={`${day.date.toLocaleDateString('vi-VN')}: ${day.count} mẫu`}
-              className={`w-[10px] h-[10px] md:w-[12px] md:h-[12px] rounded-[2px] cursor-help transition-all hover:ring-2 hover:ring-indigo-300 ${bgColor}`}
-            />
-          );
-        })}
-      </div>
-    );
-  };
-
-  const stats = getStats();
   const groupedSamples = getGroupedSamples();
 
   const toggleGroup = (date: string) => {
@@ -158,8 +160,6 @@ export default function TrainingDataPage() {
     }
   };
 
-  if (loading) return <div className="p-8 text-center"><Spinner /></div>;
-
   return (
     <AppShell hideTopbar>
     <div className="h-full bg-slate-50 font-sans text-slate-800 flex flex-col overflow-y-auto">
@@ -178,26 +178,19 @@ export default function TrainingDataPage() {
         </div>
         <div className="flex items-center gap-3">
           <div className="text-sm font-semibold bg-indigo-50 text-indigo-700 px-3 py-1.5 rounded-lg border border-indigo-100">
-            Tổng cộng: {samples.length} mẫu
+            Tổng cộng: {total ?? "—"} mẫu
           </div>
           {/* Button export JSONL nếu sau này cần */}
           <button
-            onClick={() => {
-              const dataStr = samples.map(s => JSON.stringify(s)).join("\n");
-              const blob = new Blob([dataStr], { type: "application/jsonl" });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement("a");
-              a.href = url;
-              a.download = `training_data_${Date.now()}.jsonl`;
-              a.click();
-            }}
+            onClick={exportSamples}
+            disabled={exporting || (!samples.length && !total)}
             className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 md:px-4 py-2 rounded-lg font-medium flex items-center gap-1.5 md:gap-2 text-sm shadow-sm transition"
           >
             <DownloadCloud className="w-4 h-4" /> <span className="hidden sm:inline">Export JSONL</span>
           </button>
           <button
             onClick={handleTrainModel}
-            disabled={isTraining || samples.length === 0}
+            disabled={isTraining || (!samples.length && !total)}
             className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-3 md:px-4 py-2 rounded-lg font-medium flex items-center gap-1.5 md:gap-2 text-sm shadow-sm transition"
           >
             <Rocket className="w-4 h-4" />
@@ -302,6 +295,8 @@ export default function TrainingDataPage() {
               <History className="w-8 h-8 animate-spin text-indigo-500" />
               <p className="font-medium">Đang truy xuất dữ liệu...</p>
             </div>
+          ) : pageError ? (
+            <p role="alert" className="text-sm text-red-600">Không thể tải trang dữ liệu. <button className="underline" onClick={() => setRetry(n => n + 1)}>Thử lại</button></p>
           ) : samples.length === 0 ? (
             <div className="text-center py-20 bg-white rounded-2xl border border-dashed border-slate-200 shadow-sm mt-4">
               <Database className="w-16 h-16 text-slate-200 mx-auto mb-4" />
@@ -330,7 +325,7 @@ export default function TrainingDataPage() {
                         <div className="flex flex-col md:flex-row md:items-center gap-1 md:gap-3">
                           <h2 className="text-sm md:text-base font-black text-slate-800 capitalize">{date}</h2>
                           <span className="text-[10px] md:text-xs font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">
-                            Đã thêm {dateSamples.length} mẫu
+                            {dateSamples.length} mẫu trên trang
                           </span>
                         </div>
                       </div>
@@ -395,6 +390,8 @@ export default function TrainingDataPage() {
             </div>
           )
         }
+        <Pagination label="dữ liệu huấn luyện" page={page} hasNext={!!next}
+          disabled={isLoadingData} onChange={changePage} />
       </main>
     </div>
     </AppShell>

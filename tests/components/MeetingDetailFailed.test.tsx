@@ -107,6 +107,8 @@ it("shows the saved chat and the 42-person roster on both sets of tabs", async (
   expect(screen.getByText("Câu hỏi cuối cuộc họp")).toBeTruthy();
   expect(screen.queryByTestId("transcript-row")).toBeNull();
   await user.click(rosters[0]);
+  expect(screen.queryByRole("rowheader", { name: "Người 42" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Trang sau" }));
   expect(screen.getByRole("rowheader", { name: "Người 42" })).toBeTruthy();
 });
 

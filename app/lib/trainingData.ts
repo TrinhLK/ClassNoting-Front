@@ -5,7 +5,7 @@
  */
 // app/lib/trainingData.ts
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { collection, doc, setDoc, getDocs, query, orderBy } from "firebase/firestore";
+import { collection, doc, setDoc, getDocs, getCountFromServer, query, orderBy, limit, startAfter, type QueryDocumentSnapshot } from "firebase/firestore";
 import { storage, db } from "./firebase";
 import type { Segment } from "./mockData";
 
@@ -153,6 +153,24 @@ export async function getAllTrainingSamples(): Promise<TrainingDataSample[]> {
   }
 }
 
+const TRAINING_PAGE_SIZE = 20;
+export type TrainingCursor = QueryDocumentSnapshot;
+
+export async function getTrainingSamplePage(after?: TrainingCursor) {
+  const base = query(collection(db, TRAINING_COLLECTION), orderBy("created_at", "desc"));
+  const result = await getDocs(after ? query(base, startAfter(after), limit(TRAINING_PAGE_SIZE + 1))
+    : query(base, limit(TRAINING_PAGE_SIZE + 1)));
+  const docs = result.docs.slice(0, TRAINING_PAGE_SIZE);
+  return {
+    samples: docs.map(doc => ({ ...doc.data(), id: doc.id } as TrainingDataSample)),
+    next: result.docs.length > TRAINING_PAGE_SIZE ? docs.at(-1) : undefined,
+  };
+}
+
+export async function getTrainingSampleCount() {
+  const count = await getCountFromServer(query(collection(db, TRAINING_COLLECTION), orderBy("created_at", "desc")));
+  return count.data().count;
+}
 
 // ====================================================
 // MAIN ORCHESTRATOR

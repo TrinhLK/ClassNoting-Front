@@ -5,6 +5,8 @@ import { MessageSquare, Users } from "lucide-react";
 import { useMeetLiveActivity } from "@/app/hooks/useMeetLiveActivity";
 import { participantKey } from "@/app/lib/attendance";
 import ChatPanel from "../Meeting/ChatPanel";
+import Pagination from "../ui/Pagination";
+import { usePagination } from "@/app/hooks/usePagination";
 
 export default function MeetActivityPanel({ sessionId }: { sessionId: string }) {
   const [tab, setTab] = useState<"chat" | "participants">("chat");
@@ -12,6 +14,7 @@ export default function MeetActivityPanel({ sessionId }: { sessionId: string }) 
   const data = state?.data;
   const presence = data?.presence;
   const participants = presence?.participants ?? [];
+  const roster = usePagination(participants, 25);
   const messages = data?.chatMessages ?? [];
   const chatEnd = useRef<HTMLDivElement>(null);
   const lastMessageId = messages.at(-1)?.id;
@@ -36,7 +39,7 @@ export default function MeetActivityPanel({ sessionId }: { sessionId: string }) 
         ) : tab === "chat" ? (
           <>
             <p className="px-4 pt-3 text-xs text-slate-500">Mở khung chat trong tab Google Meet để tiện ích đọc tin nhắn.</p>
-            <ChatPanel messages={messages} />
+            <ChatPanel messages={messages} live />
             <div ref={chatEnd} />
           </>
         ) : (
@@ -48,7 +51,7 @@ export default function MeetActivityPanel({ sessionId }: { sessionId: string }) 
                 : "Đang thấy một phần danh sách. Mở mục Mọi người trong Meet để xem thêm."}
             </p>
             <ul className="divide-y divide-slate-100">
-              {participants.map(person => (
+              {roster.visible.map(person => (
                 <li key={participantKey(person)} className="flex items-center gap-3 py-2 text-sm text-slate-800">
                   <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-indigo-50 text-xs font-semibold text-indigo-700" aria-hidden="true">
                     {(person.displayName || person.name).charAt(0).toUpperCase()}
@@ -57,6 +60,7 @@ export default function MeetActivityPanel({ sessionId }: { sessionId: string }) 
                 </li>
               ))}
             </ul>
+            <Pagination label="người đang tham gia" page={roster.page} pageCount={roster.pageCount} onChange={roster.setPage} />
           </div>
         )}
       </div>

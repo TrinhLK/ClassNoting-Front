@@ -265,7 +265,7 @@ export default function ExtLivePage() {
               Chat · trực tiếp ({session.chatMessages.length})
             </div>
             <div className="flex-1 overflow-y-auto">
-              <ChatPanel messages={session.chatMessages} />
+              <ChatPanel messages={session.chatMessages} live={session.status === "live"} />
             </div>
           </div>
         </div>

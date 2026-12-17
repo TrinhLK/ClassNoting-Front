@@ -8,8 +8,10 @@ import MeetingListFilter, { type SortBy, type StatusFilter } from "./MeetingList
 import EmptyState from "@/app/components/ui/EmptyState";
 import Button from "@/app/components/ui/Button";
 
+import Pagination from "../ui/Pagination";
+import { usePagination } from "@/app/hooks/usePagination";
+
 type DashboardTab = "all" | "trash";
-const PAGE_SIZE = 20;
 
 interface MeetingListViewProps {
   meetings: Meeting[];
@@ -48,16 +50,6 @@ export default function MeetingListView({
   const [sortBy, setSortBy] = useState<SortBy>("newest");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [prevTab, setPrevTab] = useState(currentTab);
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
-
-  if (prevTab !== currentTab) {
-    setPrevTab(currentTab);
-    setSearch("");
-    setStatusFilter("all");
-    setSortBy("newest");
-    setVisibleCount(PAGE_SIZE);
-  }
-
   const filteredMeetings = useMemo(() => {
     let result = meetings;
     if (currentTab === "all") {
@@ -82,8 +74,14 @@ export default function MeetingListView({
     });
     return result;
   }, [meetings, currentTab, search, sortBy, statusFilter]);
-  const visibleMeetings = filteredMeetings.slice(0, visibleCount);
-  const hasMore = visibleMeetings.length < filteredMeetings.length;
+  const { visible: visibleMeetings, page, pageCount, setPage } = usePagination(filteredMeetings);
+  if (prevTab !== currentTab) {
+    setPrevTab(currentTab);
+    setSearch("");
+    setStatusFilter("all");
+    setSortBy("newest");
+    setPage(0);
+  }
   const allVisibleSelected = visibleMeetings.length > 0 && visibleMeetings.every(m => selectedIds.includes(m.id));
 
   const backupsByMeeting = useMemo(() => {
@@ -100,8 +98,8 @@ export default function MeetingListView({
     setSearch("");
     setStatusFilter("all");
     setSortBy("newest");
-    setVisibleCount(PAGE_SIZE);
-  }, []);
+    setPage(0);
+  }, [setPage]);
 
   if (loading) {
     return (
@@ -131,9 +129,9 @@ export default function MeetingListView({
           search={search}
           sortBy={sortBy}
           statusFilter={statusFilter}
-          onSearchChange={value => { setSearch(value); setVisibleCount(PAGE_SIZE); onClearSelection(); }}
-          onSortChange={value => { setSortBy(value); setVisibleCount(PAGE_SIZE); onClearSelection(); }}
-          onStatusFilterChange={value => { setStatusFilter(value); setVisibleCount(PAGE_SIZE); onClearSelection(); }}
+          onSearchChange={value => { setSearch(value); setPage(0); onClearSelection(); }}
+          onSortChange={value => { setSortBy(value); setPage(0); onClearSelection(); }}
+          onStatusFilterChange={value => { setStatusFilter(value); setPage(0); onClearSelection(); }}
         />
       )}
 
@@ -147,7 +145,7 @@ export default function MeetingListView({
               onChange={e => {
                 visibleMeetings.forEach(m => { if (selectedIds.includes(m.id) !== e.target.checked) onToggleSelect(m.id); });
               }} />
-            Chọn tất cả đang hiển thị
+            Chọn tất cả trên trang này
           </label>
           {selectedIds.length > 0 && <span>Đã chọn {selectedIds.length}</span>}
           {selectedIds.length > 0 && <>
@@ -222,13 +220,8 @@ export default function MeetingListView({
         </div>
       )}
 
-      {hasMore && (
-        <div className="text-center py-4">
-          <Button variant="outline" onClick={() => setVisibleCount(count => count + PAGE_SIZE)}>
-            Tải thêm
-          </Button>
-        </div>
-      )}
+      <Pagination label={currentTab === "trash" ? "thùng rác" : "cuộc họp"}
+        page={page} pageCount={pageCount} onChange={setPage} />
     </div>
   );
 }

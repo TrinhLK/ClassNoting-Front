@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { Loader2, MessageSquare, X, Send, Sparkles, Folder as FolderIcon, FolderOpen, FileText } from "lucide-react";
-import { getAllMeetings, Meeting, saveMeeting, Folder, getFolders, saveFolder, updateMeetingFolder } from "../lib/db";
+import { Meeting, saveMeeting, Folder, getFolders, saveFolder, updateMeetingFolder } from "../lib/db";
 import { MEETING_STATUS } from "../lib/constants";
 import { useAuth } from "../context/AuthContext";
 import { useGlobalUI } from "../context/GlobalUIProvider";
@@ -12,6 +12,9 @@ import MinutesHeader from "./Minutes/Header";
 import FolderGrid from "./Minutes/FolderGrid";
 import MeetingList from "./Minutes/MeetingList";
 import BulkActionBar from "./ui/BulkActionBar";
+import Pagination from "./ui/Pagination";
+import { usePagination } from "../hooks/usePagination";
+import { readDashboardMeetings } from "../lib/db/dashboard-meetings";
 
 export default function MinutesState() {
     const { user } = useAuth();
@@ -25,6 +28,7 @@ export default function MinutesState() {
         return () => clearTimeout(timer);
     }, [searchQuery]);
     const [loading, setLoading] = useState(true);
+    const loadRequest = useRef<AbortController | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     // 🟢 SELECTION & QA STATE
@@ -49,26 +53,37 @@ export default function MinutesState() {
 
     const loadData = async () => {
         if (!user) return;
+        loadRequest.current?.abort();
+        const request = new AbortController();
+        loadRequest.current = request;
         setLoading(true);
         try {
             const [allMeetings, allFolders] = await Promise.all([
-                getAllMeetings(user.uid),
+                readDashboardMeetings(user.uid, request.signal, "minutes"),
                 getFolders(user.uid)
             ]);
+            if (request.signal.aborted) return;
             // Filter only meetings with summaries and not deleted
             const withSummaries = allMeetings.filter(m => m.summary && m.summary.trim().length > 0 && !m.isDeleted);
             setMeetings(withSummaries);
             setFolders(allFolders);
         } catch (error) {
-            console.error("Error loading data:", error);
-            toast.error("Không thể tải dữ liệu");
+            if (!request.signal.aborted) {
+                console.error("Error loading data:", error);
+                toast.error("Không thể tải dữ liệu");
+            }
         } finally {
-            setLoading(false);
+            if (!request.signal.aborted) setLoading(false);
         }
     };
 
     useEffect(() => {
-        loadData();
+        setMeetings([]);
+        setFolders([]);
+        setSelectedIds(new Set());
+        setCurrentFolder(null);
+        void loadData();
+        return () => loadRequest.current?.abort();
     }, [user]);
 
 
@@ -214,13 +229,19 @@ export default function MinutesState() {
     const filteredMeetings = meetings.filter((m) => {
         const query = debouncedQuery.trim().toLowerCase().normalize('NFC');
         const titleMatch = m.title.toLowerCase().normalize('NFC').includes(query);
-        const summaryMatch = cleanText(m.summary || "").toLowerCase().normalize('NFC').includes(query);
-        const matchesSearch = titleMatch || summaryMatch;
+        const matchesSearch = titleMatch || cleanText(m.summary || "").toLowerCase().normalize('NFC').includes(query);
         const matchesFolder = currentFolder 
             ? m.folderId === currentFolder.id 
             : (!m.folderId || m.folderId === "");
         return matchesSearch && matchesFolder;
     });
+
+    const { visible, page, pageCount, setPage } = usePagination(filteredMeetings);
+    const folderPicker = usePagination(folders, 10);
+    const changeFolder = (folder: Folder | null) => {
+        setCurrentFolder(folder);
+        setPage(0);
+    };
 
     const formatDate = (timestamp: number) => {
         return new Date(timestamp).toLocaleDateString("vi-VN", {
@@ -281,7 +302,7 @@ export default function MinutesState() {
             <MinutesHeader
                 loading={loading}
                 searchQuery={searchQuery}
-                onSearchChange={setSearchQuery}
+                onSearchChange={value => { setSearchQuery(value); setPage(0); }}
                 onRefresh={loadData}
                 onImport={handleImportFile}
                 onNewFolder={() => setShowNewFolderModal(true)}
@@ -292,7 +313,7 @@ export default function MinutesState() {
                     folders={folders}
                     currentFolder={currentFolder}
                     dragOverFolderId={dragOverFolderId}
-                    onSelectFolder={setCurrentFolder}
+                    onSelectFolder={changeFolder}
                     onDragOver={(e, folderId) => { e.preventDefault(); setDragOverFolderId(folderId); }}
                     onDragLeave={() => setDragOverFolderId(null)}
                     onDrop={(e, folderId) => {
@@ -307,7 +328,7 @@ export default function MinutesState() {
                     <div className="mb-6 flex items-center justify-between animate-in fade-in slide-in-from-left-4 duration-500">
                         <div className="flex items-center gap-3">
                             <button
-                                onClick={() => setCurrentFolder(null)}
+                                onClick={() => changeFolder(null)}
                                 className="p-2 hover:bg-slate-200 rounded-lg text-slate-600 transition-colors bg-slate-100"
                                 title="Quay lại"
                             >
@@ -322,7 +343,7 @@ export default function MinutesState() {
                 )}
 
                 <MeetingList
-                    meetings={filteredMeetings}
+                    meetings={visible}
                     loading={loading}
                     searchQuery={debouncedQuery}
                     selectedIds={selectedIds}
@@ -333,6 +354,7 @@ export default function MinutesState() {
                     formatDuration={formatDuration}
                     onNavigateToDashboard={() => router.push('/')}
                 />
+                {!loading && <Pagination label="biên bản họp" page={page} pageCount={pageCount} onChange={setPage} />}
             </main>
 
             {/* 🟢 FLOATING ACTION PANEL */}
@@ -348,20 +370,21 @@ export default function MinutesState() {
                 {
                   label: "Chuyển vào...",
                   icon: <FolderOpen className="w-4 h-4" />,
-                  onClick: () => setShowMoveDropdown(!showMoveDropdown),
+                  onClick: () => { folderPicker.setPage(0); setShowMoveDropdown(!showMoveDropdown); },
                   intent: "success",
                 },
               ]}
               onClear={() => { setSelectedIds(new Set()); setShowMoveDropdown(false); }}
             />
             {showMoveDropdown && folders.length > 0 && (
-              <div className="fixed bottom-20 left-1/2 -translate-x-1/2 w-56 bg-white rounded-xl shadow-xl border border-slate-200 py-2 z-50 animate-in fade-in slide-in-from-bottom-2">
+              <div className="fixed bottom-20 left-1/2 -translate-x-1/2 w-64 max-h-[60vh] overflow-y-auto bg-white rounded-xl shadow-xl border border-slate-200 py-2 z-50 animate-in fade-in slide-in-from-bottom-2">
                 <div className="px-3 py-2 text-xs font-semibold text-slate-500 uppercase tracking-wider">Chọn thư mục</div>
-                {folders.map(f => (
+                {folderPicker.visible.map(f => (
                   <button key={f.id} onClick={() => handleMoveToFolder(f.id)} className="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 hover:text-primary-600 transition-colors flex items-center gap-2">
                     <FolderIcon className="w-4 h-4 text-slate-400" /> <span className="truncate">{f.name}</span>
                   </button>
                 ))}
+                <Pagination label="thư mục đích" page={folderPicker.page} pageCount={folderPicker.pageCount} onChange={folderPicker.setPage} />
                 <div className="h-px bg-slate-100 my-1" />
                 <button onClick={() => handleMoveToFolder(null)} className="w-full text-left px-4 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors">
                   Đưa ra ngoài (Gỡ khỏi thư mục)
@@ -373,11 +396,11 @@ export default function MinutesState() {
             <AIChatModal
                 isOpen={showAIChat}
                 onClose={() => setShowAIChat(false)}
-                contextText={meetings.filter(m => selectedIds.has(m.id)).map(m => `
+                contextText={showAIChat ? meetings.filter(m => selectedIds.has(m.id)).map(m => `
 --- DOCUMENT ID: ${m.id} | TITLE: ${m.title} (${new Date(m.createdAt).toLocaleDateString()}) ---
 ${m.summary}
 ---------------------------------------------
-`).join("\n\n")}
+`).join("\n\n") : ""}
                 contextCount={selectedIds.size}
                 meetingIds={Array.from(selectedIds)}
                 onClearContext={() => {

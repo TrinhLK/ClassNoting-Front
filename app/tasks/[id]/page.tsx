@@ -18,7 +18,6 @@ import {
   Download,
 } from "lucide-react";
 import {
-  getMeetingById,
   updateMeetingProcess,
   getMembers,
   Member,
@@ -28,6 +27,11 @@ import { useAuth } from "@/app/context/AuthContext";
 import { Loader2 } from "lucide-react";
 import { useGlobalUI } from "@/app/context/GlobalUIProvider";
 import { sendTaskEmails } from "@/app/lib/api";
+import { readSavedMeeting } from "@/app/lib/db/dashboard-meetings";
+import Pagination from "@/app/components/ui/Pagination";
+import { usePagination } from "@/app/hooks/usePagination";
+
+const TASKS_PER_PAGE = 15;
 export default function ActionItemPage() {
   const { id } = useParams(); // Lấy ID meeting
   const router = useRouter();
@@ -42,18 +46,19 @@ export default function ActionItemPage() {
   const [meetingTitle, setMeetingTitle] = useState("");
   const [isSendingMail, setIsSendingMail] = useState(false);
   const { toast, confirm } = useGlobalUI();
+  const editor = usePagination(tasks, TASKS_PER_PAGE);
+  const checklist = usePagination(tasks.filter(task => task.email.length > 0), TASKS_PER_PAGE);
   useEffect(() => {
     if (!id || authLoading || !user) return;
 
+    let active = true;
+    setLoading(true);
+    setPageError("");
     const fetchData = async () => {
       try {
-        // A. Lấy danh sách Member mới nhất từ Firestore (cần userId)
-        // Lưu ý: db.ts mới của bạn hàm getMembers là async và cần truyền user.uid
-        const loadedMembers = await getMembers(user.uid);
+        const [loadedMembers, meeting] = await Promise.all([getMembers(user.uid), readSavedMeeting(id as string)]);
+        if (!active) return;
         setMembers(loadedMembers);
-
-        // B. Lấy Meeting
-        const meeting = await getMeetingById(id as string);
         if (!meeting || meeting.userId !== user.uid) {
           setPageError("Không tìm thấy cuộc họp hoặc bạn không có quyền quản lý.");
           setLoading(false);
@@ -113,11 +118,15 @@ export default function ActionItemPage() {
         setLoading(false);
       } catch (error) {
         console.error("Lỗi load data:", error);
-        setLoading(false);
+        if (active) {
+          setPageError("Không thể tải nhiệm vụ cuộc họp.");
+          setLoading(false);
+        }
       }
     };
 
     fetchData();
+    return () => { active = false; };
   }, [id, authLoading, user]);
 
   // 🟢 HELPER: Tạo link Google Calendar (Thư ký mời người khác)
@@ -348,12 +357,13 @@ export default function ActionItemPage() {
         <section aria-label="Checklist nhiệm vụ" className="mb-6 p-4 rounded-xl border bg-white">
           <h2 className="font-bold mb-2">Tiến độ nhiệm vụ: {tasks.filter(t => t.completed).length}/{tasks.length} hoàn thành</h2>
           <p className="text-sm text-slate-500 mb-3">Đánh dấu để xác nhận hoàn thành. Trạng thái được lưu tự động.</p>
-          {tasks.filter(t => t.email.length > 0).map(task => <label key={task.id} className="flex gap-3 py-3 border-t items-start">
+          {checklist.visible.map(task => <label key={task.id} className="flex gap-3 py-3 border-t items-start">
             <input type="checkbox" checked={!!task.completed} disabled={savingTasks || isSendingMail} onChange={e => toggleComplete(task.id, e.target.checked)} aria-label={`Hoàn thành: ${task.task}`} className="mt-1" />
             <span className="min-w-0"><span className={task.completed ? "line-through text-slate-400" : "text-slate-800"}>{task.task}</span>
               <span className="block text-xs text-slate-500 mt-1">{task.email.map(email => members.find(m => m.email === email)?.name || email).join(", ")}{task.deadline ? ` · Hạn: ${task.deadline.replace("T", " ")}` : ""}</span>
             </span>
           </label>)}
+          <Pagination label="checklist nhiệm vụ" page={checklist.page} pageCount={checklist.pageCount} onChange={checklist.setPage} />
           {!tasks.some(t => t.email.length) && <p className="text-sm text-slate-500">Thêm người nhận bên dưới để quản lý nhiệm vụ bằng checklist.</p>}
         </section>
         <fieldset disabled={savingTasks || isSendingMail} className="min-w-0">
@@ -369,7 +379,9 @@ export default function ActionItemPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {tasks.map((task, idx) => (
+              {editor.visible.map((task, index) => {
+                const idx = editor.start + index;
+                return (
                 <tr key={idx} className="hover:bg-indigo-50/10 transition">
                   <td className="px-6 py-4 align-top">
                     <div className="flex gap-2 mb-1">
@@ -508,14 +520,16 @@ export default function ActionItemPage() {
                     </a>
                   </td>
                 </tr>
-              ))}
+              ); })}
             </tbody>
           </table>
         </div>
 
         {/* MOBILE CARDS (Updated for Multi-Select) */}
         <div className="md:hidden space-y-4 pb-20">
-          {tasks.map((task, idx) => (
+          {editor.visible.map((task, index) => {
+                const idx = editor.start + index;
+                return (
             <div
               key={idx}
               className="bg-white p-4 rounded-xl border shadow-sm space-y-3 relative"
@@ -651,12 +665,14 @@ export default function ActionItemPage() {
                 </div>
               </div>
             </div>
-          ))}
+          ); })}
         </div>
+        <Pagination label="chỉnh sửa nhiệm vụ" page={editor.page} pageCount={editor.pageCount} onChange={editor.setPage} />
 
         {/* ADD BUTTON (Updated) */}
         <button
-          onClick={() =>
+          onClick={() => {
+            editor.setPage(Math.floor(tasks.length / TASKS_PER_PAGE));
             setTasks([
               ...tasks,
               {
@@ -666,8 +682,8 @@ export default function ActionItemPage() {
                 email: [], // 🟢 SỬA: Khởi tạo mảng rỗng thay vì string rỗng
                 deadline: "",
               },
-            ])
-          }
+            ]);
+          }}
           className="mt-6 w-full py-3 border-2 border-dashed border-indigo-200 text-indigo-600 font-bold rounded-xl hover:bg-indigo-50 transition flex items-center justify-center gap-2"
         >
           <Plus className="w-5 h-5" /> Thêm nhiệm vụ thủ công

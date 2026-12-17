@@ -4,11 +4,15 @@ import { useSummarize } from "@/app/hooks/useSummarize";
 import { useTaskExtraction } from "@/app/hooks/useTaskExtraction";
 import { postGemini, requestSummary } from "@/app/lib/api";
 import { mockMeeting } from "@/tests/helpers/fixtures";
-import { updateMeetingProcess } from "@/app/lib/db";
+import { getMeetingById, updateMeetingProcess } from "@/app/lib/db";
 
 vi.mock("@/app/lib/api", () => ({ postGemini: vi.fn(), requestSummary: vi.fn(), uploadAudioToFirebase: vi.fn() }));
 vi.mock("@/app/lib/minute-client", () => ({ minuteRequest: async () => ({ balance: { canUsePremium: true } }) }));
-vi.mock("@/app/lib/db", () => ({ updateMeetingProcess: vi.fn(async () => {}) }));
+vi.mock("@/app/lib/db", () => ({
+  updateMeetingProcess: vi.fn(async () => {}),
+  getMeetingById: vi.fn(),
+  getMembers: vi.fn(async () => []),
+}));
 vi.mock("@/app/context/AuthContext", () => ({ useAuth: () => ({ user: { uid: "test-user" } }) }));
 vi.mock("@/app/context/GlobalUIProvider", () => ({ useGlobalUI: () => ({
   toast: { info: vi.fn(), success: vi.fn(), error: vi.fn(), warning: vi.fn() },
@@ -20,6 +24,7 @@ beforeEach(() => {
   vi.mocked(postGemini).mockReset().mockResolvedValue({ summary: "[]" });
   vi.mocked(requestSummary).mockReset().mockResolvedValue("Summary");
   vi.mocked(updateMeetingProcess).mockClear();
+  vi.mocked(getMeetingById).mockImplementation(async id => mockMeeting({ id }));
 });
 
 it("retains an existing report and completed state when regenerating fails", async () => {
@@ -55,16 +60,16 @@ it("summary and task hooks reuse meeting-scoped IDs on rerun/remount and separat
   for (let run = 0; run < 2; run++) {
     await act(async () => {
       await first.result.current.summarize(meeting, "Transcript", "Template");
-      await first.result.current.tasks.extractActionItems(meeting, []);
+      await first.result.current.tasks.extractActionItems(meeting);
     });
   }
   first.unmount();
   const second = renderHook(useWorkflows);
   await act(async () => {
     await second.result.current.summarize(meeting, "Updated transcript");
-    await second.result.current.tasks.extractActionItems(meeting, []);
+    await second.result.current.tasks.extractActionItems(meeting);
     await second.result.current.summarize(other, "Other transcript");
-    await second.result.current.tasks.extractActionItems(other, []);
+    await second.result.current.tasks.extractActionItems(other);
   });
   expect(vi.mocked(requestSummary).mock.calls.map(call => call[1])).toEqual([
     "summary-meeting_test_1", "summary-meeting_test_1", "summary-meeting_test_1", "summary-other-meeting",

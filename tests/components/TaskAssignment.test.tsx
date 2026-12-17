@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({ user: { uid: "owner" }, getMeeting: vi.fn(), getMembers: vi.fn(), update: vi.fn(), saveMember: vi.fn(), error: vi.fn(), success: vi.fn() }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ id: "m1" }), useRouter: () => ({ push: vi.fn() }) }));
@@ -6,6 +6,7 @@ vi.mock("@/app/context/AuthContext", () => ({ useAuth: () => ({ user: m.user, lo
 vi.mock("@/app/context/GlobalUIProvider", () => ({ useGlobalUI: () => ({ toast: { success: m.success, error: m.error }, confirm: vi.fn() }) }));
 vi.mock("@/app/lib/api", () => ({ sendTaskEmails: vi.fn() }));
 vi.mock("@/app/lib/db", () => ({ getMeetingById: m.getMeeting, getMembers: m.getMembers, updateMeetingProcess: m.update, saveMember: m.saveMember }));
+vi.mock("@/app/lib/db/dashboard-meetings", () => ({ readSavedMeeting: m.getMeeting }));
 import Page from "@/app/tasks/[id]/page";
 import AddAssignee from "@/app/components/Tasks/AddAssignee";
 beforeEach(() => {
@@ -47,4 +48,20 @@ it("shows previously saved completion after reopening", async () => {
   m.getMeeting.mockResolvedValue({ userId: "owner", title: "Họp", actionItems: [{ id: 1, task: "Báo cáo", email: ["lan@example.com"], completed: true, deadline: "" }] });
   render(<Page />);
   expect(await screen.findByRole("checkbox", { name: "Hoàn thành: Báo cáo" })).toBeChecked();
+});
+
+it("updates the correct task on a later page without dropping earlier tasks", async () => {
+  const tasks = Array.from({ length: 16 }, (_, index) => ({
+    id: index + 1, task: `Việc ${index + 1}`, email: ["lan@example.com"], deadline: "",
+  }));
+  m.getMeeting.mockResolvedValue({ userId: "owner", title: "Họp", actionItems: tasks });
+  render(<Page />);
+  const checklist = await screen.findByRole("region", { name: "Checklist nhiệm vụ" });
+  const next = within(checklist).getByRole("button", { name: "Trang sau" });
+  expect(screen.queryByRole("checkbox", { name: "Hoàn thành: Việc 16" })).not.toBeInTheDocument();
+  fireEvent.click(next);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Hoàn thành: Việc 16" }));
+  await waitFor(() => expect(m.update).toHaveBeenLastCalledWith("m1", {
+    actionItems: [...tasks.slice(0, 15), expect.objectContaining({ id: 16, completed: true })],
+  }));
 });

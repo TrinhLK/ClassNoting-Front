@@ -1,9 +1,10 @@
 "use client";
-import { useRef } from "react";
+import type { RefObject } from "react";
 import { Play, Pause, RotateCcw, RotateCw } from "lucide-react";
 import Spinner from "../ui/Spinner";
 
 interface EditorAudioPlayerProps {
+  audioRef: RefObject<HTMLAudioElement | null>;
   audioSrc: string;
   isPlaying: boolean;
   currentTime: number;
@@ -22,12 +23,10 @@ interface EditorAudioPlayerProps {
 }
 
 export default function EditorAudioPlayer({
-  audioSrc, isPlaying, currentTime, duration, playbackRate,
+  audioRef, audioSrc, isPlaying, currentTime, duration, playbackRate,
   isBuffering = false, onTogglePlay, onSkip, onRateChange, onSeek,
   onTimeUpdate, onLoadedMetadata, onEnded, formatTime
 }: EditorAudioPlayerProps) {
-  const audioRef = useRef<HTMLAudioElement>(null);
-
   return (
     <div className="h-16 md:h-20 bg-white border-t border-slate-200 px-3 md:px-8 flex items-center gap-2 md:gap-4 shadow-sm z-20 shrink-0 pb-[env(safe-area-inset-bottom)]">
       <button

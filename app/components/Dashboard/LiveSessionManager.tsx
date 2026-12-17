@@ -5,6 +5,9 @@ import { Radio, Copy, Trash2, RefreshCw } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { useGlobalUI } from "../../context/GlobalUIProvider";
 
+import Pagination from "../ui/Pagination";
+import { usePagination } from "@/app/hooks/usePagination";
+
 type Session = { id: string; title: string; status: "live" | "ended"; startedAt: number; summarizedAt?: number };
 export default function LiveSessionManager({ refreshSignal }: { refreshSignal: number }) {
   const { user } = useAuth();
@@ -65,6 +68,7 @@ export default function LiveSessionManager({ refreshSignal }: { refreshSignal: n
     finally { deleteLock.current = false; setDeleting(false); }
   };
   const filtered = sessions.filter(s => (s.title || "").toLocaleLowerCase("vi").includes(search.trim().toLocaleLowerCase("vi")));
+  const { visible, page, pageCount, setPage } = usePagination(filtered);
   return (
     <section aria-label="Phiên live của tôi" className="mb-6 bg-white border border-slate-200 rounded-2xl overflow-hidden">
       <div className="p-4 flex flex-wrap items-center gap-3 border-b border-slate-100">
@@ -74,7 +78,7 @@ export default function LiveSessionManager({ refreshSignal }: { refreshSignal: n
         <p className="w-full text-sm text-slate-500">Mở lại phiên để xem nội dung và tóm tắt lại. Người có link được xem cho đến khi bạn xóa phiên.</p>
       </div>
       {loading ? <p role="status" className="p-4 text-sm text-slate-500">Đang tải phiên live…</p> : error ? <p role="alert" className="p-4 text-red-600 text-sm">{error}</p> : sessions.length === 0 ? <p className="p-4 text-sm text-slate-500">Bạn chưa có phiên live nào. Chọn “Ghi âm trực tiếp” để tạo phiên mới.</p> : <>
-        <div className="p-4"><input aria-label="Tìm phiên live" placeholder="Tìm phiên live theo tên…" value={search} disabled={deleting} onChange={e => { setSearch(e.target.value); setSelected([]); }} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></div>
+        <div className="p-4"><input aria-label="Tìm phiên live" placeholder="Tìm phiên live theo tên…" value={search} disabled={deleting} onChange={e => { setSearch(e.target.value); setSelected([]); setPage(0); }} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></div>
         <div className="px-4 pb-3 flex flex-wrap items-center gap-3 text-sm">
           <label className="flex items-center gap-2">
             <input type="checkbox" aria-label="Chọn tất cả phiên đang hiển thị" disabled={deleting || !filtered.length}
@@ -92,7 +96,7 @@ export default function LiveSessionManager({ refreshSignal }: { refreshSignal: n
           </>}
         </div>
         <ul className="max-h-96 overflow-y-auto divide-y divide-slate-100">
-          {filtered.map(s => <li key={s.id} className="px-4 py-3 flex flex-wrap items-center gap-3">
+          {visible.map(s => <li key={s.id} className="px-4 py-3 flex flex-wrap items-center gap-3">
             <input type="checkbox" aria-label={`Chọn phiên ${s.title}`} checked={selected.includes(s.id)} disabled={deleting}
               onChange={e => setSelected(ids => e.target.checked ? [...ids, s.id] : ids.filter(id => id !== s.id))} />
             <div className="flex-1 min-w-0">
@@ -108,6 +112,7 @@ export default function LiveSessionManager({ refreshSignal }: { refreshSignal: n
           </li>)}
           {!filtered.length && <li className="p-4 text-sm text-slate-500">Không tìm thấy phiên phù hợp.</li>}
         </ul>
+        <Pagination label="phiên live" page={page} pageCount={pageCount} disabled={deleting} onChange={setPage} />
       </>}
     </section>
   );

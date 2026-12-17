@@ -1,4 +1,6 @@
 "use client";
+import { usePagination } from "@/app/hooks/usePagination";
+import Pagination from "../ui/Pagination";
 import { MessageSquare } from "lucide-react";
 import type { ChatMessage, ChatStats } from "@/app/lib/db";
 
@@ -37,7 +39,8 @@ export function ChatStatsBar({ stats }: { stats: ChatStats }) {
   );
 }
 
-export default function ChatPanel({ messages, stats }: { messages: ChatMessage[]; stats?: ChatStats }) {
+export default function ChatPanel({ messages, stats, live = false }: { messages: ChatMessage[]; stats?: ChatStats; live?: boolean }) {
+  const { visible, page, pageCount, setPage } = usePagination(messages ?? [], 25, live);
   if (!messages || messages.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 text-slate-400 gap-3">
@@ -50,7 +53,7 @@ export default function ChatPanel({ messages, stats }: { messages: ChatMessage[]
   return (
     <div className="p-4 md:p-8 space-y-3">
       {stats && <ChatStatsBar stats={stats} />}
-      {messages.map((m) => (
+      {visible.map((m) => (
         <div key={m.id} className="flex gap-3 items-start bg-white border border-slate-150 rounded-xl p-3 shadow-sm">
           <span className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold flex items-center justify-center shrink-0">
             {m.sender.charAt(0).toUpperCase()}
@@ -64,6 +67,8 @@ export default function ChatPanel({ messages, stats }: { messages: ChatMessage[]
           </div>
         </div>
       ))}
+      <Pagination label="bình luận" page={page} pageCount={pageCount}
+        onChange={target => setPage(live && target === pageCount - 1 ? null : target)} />
     </div>
   );
 }

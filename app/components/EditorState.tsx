@@ -21,6 +21,10 @@ import EditorAudioPlayer from "./Editor/AudioPlayer";
 import { completeSpeakers } from "../lib/speakers";
 import SpeakerSidebar from "./Editor/SpeakerSidebar";
 import Breadcrumb from "./Breadcrumb";
+import Pagination from "./ui/Pagination";
+import { usePagination } from "../hooks/usePagination";
+
+const EDITOR_PAGE_SIZE = 50;
 
 export default function EditorState({
   audioSrc,
@@ -38,6 +42,7 @@ export default function EditorState({
   // --- STATE ---
   const [showIntroModal, setShowIntroModal] = useState(true);
   const [segments, setSegments] = useState(initialData.segments);
+  const { visible, page, pageCount, setPage } = usePagination(segments, EDITOR_PAGE_SIZE);
   const [speakers, setSpeakers] = useState(() => completeSpeakers(initialData.speakers || [], initialData.segments || []));
 
   // Edit Title
@@ -50,6 +55,7 @@ export default function EditorState({
   const [duration, setDuration] = useState(initialData.duration || 0);
   const [playbackRate, setPlaybackRate] = useState(1.0);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const editorScroll = useRef<HTMLDivElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
 
   // Modals
@@ -98,6 +104,12 @@ export default function EditorState({
     }
   }, [isPlaying]);
 
+  const goToTranscriptTime = useCallback((time: number) => {
+    const exact = segments.findIndex(segment => segment.start <= time && time < segment.end);
+    const next = exact < 0 ? segments.findIndex(segment => segment.start >= time) : exact;
+    setPage(Math.max(0, Math.floor((next < 0 ? segments.length - 1 : next) / EDITOR_PAGE_SIZE)));
+  }, [segments, setPage]);
+
   const seekTo = useCallback((time: number) => {
     if (audioRef.current) {
       audioRef.current.currentTime = Math.max(0, time);
@@ -113,8 +125,13 @@ export default function EditorState({
       const newTime = Math.max(0, Math.min(duration, audioRef.current.currentTime + seconds));
       audioRef.current.currentTime = newTime;
       setCurrentTime(newTime);
+      goToTranscriptTime(newTime);
     }
-  }, [duration]);
+  }, [duration, goToTranscriptTime]);
+
+  useEffect(() => {
+    editorScroll.current?.scrollTo({ top: 0, behavior: "instant" });
+  }, [page]);
 
   const togglePlaybackRate = useCallback(() => {
     const rates = [0.5, 1.0, 1.25, 1.5, 2.0];
@@ -282,7 +299,8 @@ export default function EditorState({
     newSegments[idx] = newSeg1;
     newSegments.splice(idx + 1, 0, newSeg2);
     setSegments(newSegments);
-  }, [segments]);
+    setPage(Math.floor((idx + 1) / EDITOR_PAGE_SIZE));
+  }, [segments, setPage]);
 
   const handleMergeSegment = useCallback((currentId: string) => {
     const index = segments.findIndex(s => s.id === currentId);
@@ -308,7 +326,8 @@ export default function EditorState({
     newSegments[index - 1] = merged; // Thay thế dòng trên bằng dòng đã gộp
     newSegments.splice(index, 1);    // Xóa dòng hiện tại
     setSegments(newSegments);
-  }, [segments]);
+    setPage(Math.floor((index - 1) / EDITOR_PAGE_SIZE));
+  }, [segments, setPage]);
 
   const handleAddRow = useCallback((prevId: string) => {
     const index = segments.findIndex(s => s.id === prevId);
@@ -318,7 +337,8 @@ export default function EditorState({
     const newSegments = [...segments];
     newSegments.splice(index + 1, 0, newSeg);
     setSegments(newSegments);
-  }, [segments]);
+    setPage(Math.floor((index + 1) / EDITOR_PAGE_SIZE));
+  }, [segments, setPage]);
 
   const handleTimeChange = useCallback((id: string, newStart: number) => {
     setSegments(prev => {
@@ -545,12 +565,12 @@ export default function EditorState({
         />
 
         {/* MAIN EDITOR AREA */}
-        <div className="flex-1 overflow-y-auto bg-slate-100/50 scroll-smooth relative">
+        <div ref={editorScroll} className="flex-1 overflow-y-auto bg-slate-100/50 scroll-smooth relative">
           <div className="max-w-3xl mx-auto min-h-full bg-white border-x shadow-sm pb-32">
 
             {mobileTab === 'edit' && (
               <SegmentList
-                segments={segments}
+                segments={visible}
                 speakers={speakers}
                 currentTime={currentTime}
                 isPlaying={isPlaying}
@@ -569,16 +589,17 @@ export default function EditorState({
             {/* MODE: PREVIEW (Read Only) */}
             {mobileTab === 'preview' && (
               <div className="p-6 md:p-10 prose prose-indigo max-w-none">
-                {segments.map((s, i) => {
+                {visible.map(s => {
                   const name = speakers.find(sp => sp.id === s.speakerId)?.name;
                   return (
-                    <p key={i} className="mb-4 text-justify">
+                    <p key={s.id} className="mb-4 text-justify">
                       <strong className="text-slate-800">{name}:</strong> {s.text}
                     </p>
                   )
                 })}
               </div>
             )}
+            <Pagination label="chỉnh sửa transcript" page={page} pageCount={pageCount} onChange={setPage} />
           </div>
         </div>
 
@@ -586,6 +607,7 @@ export default function EditorState({
 
       {/* ------------------- FOOTER PLAYER ------------------- */}
       <EditorAudioPlayer
+        audioRef={audioRef}
         audioSrc={audioSrc}
         isPlaying={isPlaying}
         currentTime={currentTime}
@@ -594,7 +616,7 @@ export default function EditorState({
         onTogglePlay={togglePlay}
         onSkip={skipTime}
         onRateChange={togglePlaybackRate}
-        onSeek={seekTo}
+        onSeek={time => { seekTo(time); goToTranscriptTime(time); }}
         onTimeUpdate={() => audioRef.current && setCurrentTime(audioRef.current.currentTime)}
         onLoadedMetadata={(e) => {
           const d = e.currentTarget.duration;

@@ -3,6 +3,9 @@ import { FolderOpen, Folder } from "lucide-react";
 import { cn } from "@/app/lib/cn";
 import type { Folder as FolderType } from "@/app/lib/db";
 
+import Pagination from "../ui/Pagination";
+import { usePagination } from "@/app/hooks/usePagination";
+
 interface FolderGridProps {
   folders: FolderType[];
   currentFolder: FolderType | null;
@@ -17,6 +20,7 @@ export default function FolderGrid({
   folders, currentFolder, dragOverFolderId,
   onSelectFolder, onDragOver, onDragLeave, onDrop
 }: FolderGridProps) {
+  const { visible, page, pageCount, setPage } = usePagination(folders, 15);
   if (folders.length === 0) return null;
 
   return (
@@ -25,7 +29,7 @@ export default function FolderGrid({
         <Folder className="w-4 h-4" /> Thư mục của bạn
       </h2>
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-        {folders.map((folder) => (
+        {visible.map((folder) => (
           <button
             key={folder.id}
             onClick={() => onSelectFolder(folder)}
@@ -55,6 +59,7 @@ export default function FolderGrid({
           </button>
         ))}
       </div>
+      <Pagination label="thư mục" page={page} pageCount={pageCount} onChange={setPage} />
     </section>
   );
 }

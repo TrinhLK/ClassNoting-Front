@@ -45,3 +45,20 @@ it("deletes multiple sessions once confirmed and keeps failures selected", async
   expect(fetchSpy).toHaveBeenCalledTimes(4);
   expect(m.error).toHaveBeenCalledWith(expect.stringContaining("Phiên 2"));
 });
+
+it("paginates live sessions while searching and selecting across the full result set", async () => {
+  const sessions = Array.from({ length: 26 }, (_, index) => ({
+    id: `live-${index}`, title: `Phiên số ${index + 1}`, startedAt: index + 1, status: "ended",
+  }));
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ sessions }));
+  render(<LiveSessionManager refreshSignal={0} />);
+  await screen.findByRole("link", { name: "Phiên số 1" });
+  expect(screen.queryByRole("link", { name: "Phiên số 26" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Chọn tất cả phiên đang hiển thị" }));
+  fireEvent.click(screen.getByRole("button", { name: "Trang sau" }));
+  expect(screen.getByRole("checkbox", { name: "Chọn phiên Phiên số 26" })).toBeChecked();
+  expect(screen.queryByRole("link", { name: "Phiên số 1" })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole("textbox", { name: "Tìm phiên live" }), { target: { value: "số 1" } });
+  expect(screen.getByRole("link", { name: "Phiên số 1" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Trang sau" })).not.toBeInTheDocument();
+});

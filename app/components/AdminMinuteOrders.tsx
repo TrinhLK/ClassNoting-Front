@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useGlobalUI } from "../context/GlobalUIProvider";
 import { MINUTE_APPROVAL_BATCH_SIZE, MINUTE_PACK, MOMO_TRANSACTION_ID, type AdminMinuteOrder } from "../lib/minute-plan";
 import Button from "./ui/Button";
+import Pagination from "./ui/Pagination";
+import { usePagination } from "../hooks/usePagination";
 
 type OrderList = { orders: AdminMinuteOrder[]; nextCursor: string | null };
 type Result = { reference: string; ok: boolean; error?: string };
@@ -20,7 +22,8 @@ export default function AdminMinuteOrders({ request, onApproved }: {
   const { confirm } = useGlobalUI();
   const [view, setView] = useState<View>("pending");
   const [list, setList] = useState<OrderList>();
-  const [page, setPage] = useState(0);
+  const [approvedPage, setApprovedPage] = useState(0);
+  const [approvedCursors, setApprovedCursors] = useState<Array<string | undefined>>([]);
   const [busy, setBusy] = useState(false);
   const [working, setWorking] = useState(false);
   const [edits, setEdits] = useState<Record<string, string>>({});
@@ -34,17 +37,18 @@ export default function AdminMinuteOrders({ request, onApproved }: {
   const eligible = (order: AdminMinuteOrder) => !order.disabled && MOMO_TRANSACTION_ID.test(txn(order));
   const approvable = view === "pending" ? orders.filter(eligible) : [];
   const chosen = approvable.filter(order => selected.has(order.reference));
-  const visible = view === "pending" ? orders.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE) : orders;
+  const pending = usePagination(view === "pending" ? orders : [], PAGE_SIZE);
+  const visible = view === "pending" ? pending.visible : orders;
 
-  async function load(target = view, cursor?: string) {
+  async function load(target = view, cursor?: string, targetPage = 0) {
     if (disabled) return;
     setBusy(true);
     setView(target);
     setError("");
     setNotice("");
-    if (!cursor) {
+    if (target !== view || (!cursor && targetPage === 0 && view === "pending")) {
       setList(undefined);
-      setPage(0);
+      pending.setPage(0);
       setSelected(new Set());
       setEdits({});
       setFailures({});
@@ -54,7 +58,11 @@ export default function AdminMinuteOrders({ request, onApproved }: {
     if (cursor) params.set("cursor", cursor);
     try {
       const data = await request(`${path}?${params}`) as OrderList;
-      setList(current => cursor && current ? { ...data, orders: [...current.orders, ...data.orders] } : data);
+      setList(data);
+      if (target === "approved") {
+        setApprovedPage(targetPage);
+        setApprovedCursors(current => [...current.slice(0, targetPage), cursor]);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không tải được danh sách đơn.");
     } finally { setBusy(false); }
@@ -92,7 +100,7 @@ export default function AdminMinuteOrders({ request, onApproved }: {
       const failed = results.filter(result => !result.ok);
       setFailures(Object.fromEntries(failed.map(result => [result.reference, result.error || "Không duyệt được đơn."])));
       setList(current => current && { ...current, orders: current.orders.filter(order => !completed.has(order.reference)) });
-      setPage(0);
+      pending.setPage(0);
       setSelected(previous => new Set([...previous].filter(reference => !completed.has(reference))));
       setNotice(`Đã duyệt ${completed.size}/${total} đơn.${failed.length ? ` Còn ${failed.length} đơn cần kiểm tra.` : ""}`);
       if (completed.size) onApproved();
@@ -153,13 +161,13 @@ export default function AdminMinuteOrders({ request, onApproved }: {
             onClick={() => void approve([order])}>Duyệt</Button></td>}
         </tr>)}</tbody>
       </table></div>}
-      {view === "pending" && orders.length > PAGE_SIZE && <nav aria-label="Phân trang đơn mua phút" className="flex items-center gap-2 text-sm">
-        <Button size="sm" variant="outline" disabled={disabled || page === 0} onClick={() => setPage(page - 1)}>Trang trước</Button>
-        <span>Trang {page + 1}/{Math.ceil(orders.length / PAGE_SIZE)}</span>
-        <Button size="sm" variant="outline" disabled={disabled || (page + 1) * PAGE_SIZE >= orders.length} onClick={() => setPage(page + 1)}>Trang sau</Button>
-      </nav>}
-      {view === "approved" && list?.nextCursor && <Button size="sm" variant="outline" disabled={disabled}
-        onClick={() => void load("approved", list.nextCursor!)}>Tải thêm đơn đã duyệt</Button>}
+      {view === "pending" ? (
+        <Pagination label="đơn chờ đối soát" page={pending.page} pageCount={pending.pageCount}
+          disabled={disabled} onChange={pending.setPage} />
+      ) : list && (
+        <Pagination label="đơn đã duyệt" page={approvedPage} hasNext={!!list.nextCursor} disabled={disabled}
+          onChange={target => void load("approved", target > approvedPage ? list.nextCursor ?? undefined : approvedCursors[target], target)} />
+      )}
     </div>
   </details>;
 }

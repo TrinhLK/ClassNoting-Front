@@ -3,6 +3,8 @@
 import { Fragment, useId, useState } from "react";
 import { ArrowDown, ArrowDownUp, ArrowUp } from "lucide-react";
 import { formatTime } from "@/app/lib/format";
+import { usePagination } from "@/app/hooks/usePagination";
+import Pagination from "../ui/Pagination";
 import type { ParticipantSummary } from "@/app/lib/reports/participant-report";
 
 const clock = new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -42,6 +44,7 @@ export default function AttendancePanel({ rows, startedAt, totalComments }: {
     const order = sort.key === "name" ? names.compare(a.row.name, b.row.name) : Number(left) - Number(right);
     return sort.direction === "ascending" ? order : -order;
   });
+  const { visible, page, pageCount, setPage } = usePagination(sortedRows, 25);
   return (
     <section aria-label="Thời gian tham gia" className="p-4 md:p-6">
       <h2 className="font-semibold text-slate-900">Thời gian tham gia</h2>
@@ -61,7 +64,10 @@ export default function AttendancePanel({ rows, startedAt, totalComments }: {
                     <th key={key} scope="col" aria-sort={active ? sort.direction : undefined}
                       className={key === "commentCount" ? "text-right" : undefined}>
                       <button type="button" className="inline-flex items-center gap-1.5 whitespace-nowrap px-3 py-2 hover:text-indigo-700"
-                        onClick={() => setSort({ key, direction: active && sort.direction === "ascending" ? "descending" : "ascending" })}>
+                        onClick={() => {
+                          setSort({ key, direction: active && sort.direction === "ascending" ? "descending" : "ascending" });
+                          setPage(0);
+                        }}>
                         {label}
                         <Icon aria-hidden="true" className={`size-3.5 ${active ? "text-indigo-600" : "text-slate-400"}`} />
                       </button>
@@ -71,7 +77,7 @@ export default function AttendancePanel({ rows, startedAt, totalComments }: {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {sortedRows.map(({ row: { name, observedSeconds, firstSeen, lastSeen, commentCount, speakingSeconds, comments }, index }) => (
+              {visible.map(({ row: { name, observedSeconds, firstSeen, lastSeen, commentCount, speakingSeconds, comments }, index }) => (
                 <Fragment key={index}>
                   <tr>
                     <th scope="row" className="px-3 py-2 font-medium text-slate-900">{name}</th>
@@ -95,22 +101,7 @@ export default function AttendancePanel({ rows, startedAt, totalComments }: {
                   {expandedIndex === index && comments?.length ? (
                     <tr id={`${detailsId}-${index}`} className="bg-indigo-50/40">
                       <td colSpan={columns.length} className="px-3 py-3">
-                        <ul aria-label={`Bình luận của ${name}`} className="grid gap-2">
-                          {[...comments].sort((a, b) => a.timestamp - b.timestamp).map(({ text, timestamp }, index) => {
-                            const time = new Date(timestamp);
-                            const elapsed = (timestamp - startedAt) / 1000;
-                            return (
-                              <li key={index} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg bg-white px-3 py-2">
-                                {Number.isFinite(time.getTime()) && (
-                                  <time dateTime={time.toISOString()} title={clock.format(time)} className="shrink-0 font-semibold tabular-nums text-indigo-700">
-                                    {Number.isFinite(elapsed) ? `Phút ${elapsed < 0 ? "−" : ""}${formatTime(Math.abs(elapsed))}` : clock.format(time)}
-                                  </time>
-                                )}
-                                <p className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere] text-slate-700">{text}</p>
-                              </li>
-                            );
-                          })}
-                        </ul>
+                        <ParticipantComments name={name} startedAt={startedAt} comments={comments} />
                       </td>
                     </tr>
                   ) : null}
@@ -120,6 +111,38 @@ export default function AttendancePanel({ rows, startedAt, totalComments }: {
           </table>
         </div>
       )}
+      <Pagination label="người tham gia" page={page} pageCount={pageCount} onChange={setPage} />
     </section>
+  );
+}
+
+
+function ParticipantComments({ name, startedAt, comments }: {
+  name: string;
+  startedAt: number;
+  comments: NonNullable<ParticipantSummary["comments"]>;
+}) {
+  const sorted = [...comments].sort((a, b) => a.timestamp - b.timestamp);
+  const { visible, start, page, pageCount, setPage } = usePagination(sorted, 15);
+  return (
+    <>
+      <ul aria-label={`Bình luận của ${name}`} className="grid gap-2">
+        {visible.map(({ text, timestamp }, index) => {
+          const time = new Date(timestamp);
+          const elapsed = (timestamp - startedAt) / 1000;
+          return (
+            <li key={start + index} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg bg-white px-3 py-2">
+              {Number.isFinite(time.getTime()) && (
+                <time dateTime={time.toISOString()} title={clock.format(time)} className="shrink-0 font-semibold tabular-nums text-indigo-700">
+                  {Number.isFinite(elapsed) ? `Phút ${elapsed < 0 ? "−" : ""}${formatTime(Math.abs(elapsed))}` : clock.format(time)}
+                </time>
+              )}
+              <p className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere] text-slate-700">{text}</p>
+            </li>
+          );
+        })}
+      </ul>
+      <Pagination label={`bình luận của ${name}`} page={page} pageCount={pageCount} onChange={setPage} />
+    </>
   );
 }

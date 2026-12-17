@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Plus, Users, ChevronRight, ChevronDown, Building2, Search, Edit2, Trash2 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useGlobalUI } from "../context/GlobalUIProvider";
-import { getMembers, saveMember, deleteMember, getExistingDepartments, Member } from "../lib/db";
+import { getMembers, saveMember, deleteMember, Member } from "../lib/db";
 import PageHeader from "../components/ui/PageHeader";
 import Button from "../components/ui/Button";
 import Input from "../components/ui/Input";
@@ -14,6 +14,12 @@ import EmptyState from "../components/ui/EmptyState";
 import Spinner from "../components/ui/Spinner";
 import AppShell from "../components/AppShell";
 import MemberFormModal from "../components/Team/MemberFormModal";
+import Pagination from "../components/ui/Pagination";
+import { usePagination } from "../hooks/usePagination";
+
+const departmentName = (member: Member) => member.department || "Khác (Chưa phân phòng)";
+const teamNameFor = (member: Member) => member.team || "Chung";
+const collator = new Intl.Collator("vi");
 
 // Danh sách gợi ý mặc định (Base suggestions)
 const DEFAULT_DEPARTMENTS = [
@@ -42,8 +48,9 @@ export default function TeamPage() {
   // State quản lý độ mở của Cây (Tree)
   const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set());
 
-  // THÊM: State lưu danh sách gợi ý phòng ban
-  const [deptSuggestions, setDeptSuggestions] = useState<string[]>(DEFAULT_DEPARTMENTS);
+  const deptSuggestions = Array.from(new Set([...DEFAULT_DEPARTMENTS,
+    ...members.flatMap(member => member.department ? [member.department] : []),
+  ])).sort(collator.compare);
 
   // 1. Load dữ liệu khi vào trang
   useEffect(() => {
@@ -53,8 +60,6 @@ export default function TeamPage() {
     }
     if (user) {
       fetchMembers();
-      // Load thêm gợi ý phòng ban
-      fetchDepartmentSuggestions();
     }
   }, [user, loading]);
 
@@ -64,21 +69,6 @@ export default function TeamPage() {
     const data = await getMembers(user.uid);
     setMembers(data);
     setIsLoadingData(false);
-  };
-
-  // THÊM: Hàm lấy danh sách phòng ban dynamic
-  const fetchDepartmentSuggestions = async () => {
-    if (!user) return;
-    try {
-      // Lấy danh sách đang có trong DB
-      const dbDepts = await getExistingDepartments(user.uid);
-
-      // Gộp với danh sách mặc định + Xóa trùng lặp
-      const merged = Array.from(new Set([...DEFAULT_DEPARTMENTS, ...dbDepts]));
-      setDeptSuggestions(merged.sort());
-    } catch (e) {
-      console.error("Lỗi load suggestions", e);
-    }
   };
 
   // 2. Xử lý Lưu (Thêm mới hoặc Edit)
@@ -97,7 +87,6 @@ export default function TeamPage() {
 
       // Reload cả list member và list gợi ý phòng ban (nhỡ có phòng ban mới)
       fetchMembers();
-      fetchDepartmentSuggestions();
     } catch (error) {
       console.error(error);
       toast.error("Lỗi khi lưu dữ liệu");
@@ -118,7 +107,6 @@ export default function TeamPage() {
       await deleteMember(user.uid, id);
       toast.success("Đã xóa thành công");
       fetchMembers();
-      fetchDepartmentSuggestions(); // Update lại list gợi ý
     }
   };
 
@@ -137,43 +125,47 @@ export default function TeamPage() {
     setIsModalOpen(true);
   };
 
-  const query = searchTerm.toLowerCase();
-  const filteredMembers = members.filter(m =>
-    m.name.toLowerCase().includes(query) ||
-    m.email.toLowerCase().includes(query) ||
-    m.department?.toLowerCase().includes(query) ||
-    m.team?.toLowerCase().includes(query)
-  );
-
-  // Nhóm data thành Tree (Cây)
-  const groupedData = React.useMemo(() => {
-    const groups: Record<string, Record<string, Member[]>> = {};
-
-    filteredMembers.forEach(member => {
-      const dept = member.department || "Khác (Chưa phân phòng)";
-      const team = member.team || "Chung";
-
-      if (!groups[dept]) groups[dept] = {};
-      if (!groups[dept][team]) groups[dept][team] = [];
-
-      groups[dept][team].push(member);
-    });
-
-    return groups;
-  }, [filteredMembers]);
-
-  // Handle auto-expand on search
-  useEffect(() => {
-    if (searchTerm.trim().length > 0) {
-      const allKeys = new Set<string>();
-      Object.keys(groupedData).forEach(dept => {
-        allKeys.add(dept);
-        Object.keys(groupedData[dept]).forEach(team => {
-          allKeys.add(`${dept}::${team}`);
-        });
-      });
-      setExpandedNodes(allKeys);
+  const { filteredMembers, counts } = React.useMemo(() => {
+    const query = searchTerm.trim().toLocaleLowerCase("vi");
+    const filteredMembers = members.filter(member => [member.name, member.email, member.department, member.team]
+      .some(value => value?.toLocaleLowerCase("vi").includes(query)));
+    filteredMembers.sort((a, b) => collator.compare(departmentName(a), departmentName(b))
+      || collator.compare(teamNameFor(a), teamNameFor(b)) || collator.compare(a.name, b.name) || a.id.localeCompare(b.id));
+    const counts = new Map<string, { total: number; teams: Map<string, number> }>();
+    for (const member of filteredMembers) {
+      const dept = departmentName(member);
+      const team = teamNameFor(member);
+      const group = counts.get(dept) ?? { total: 0, teams: new Map() };
+      group.total++;
+      group.teams.set(team, (group.teams.get(team) ?? 0) + 1);
+      counts.set(dept, group);
     }
+    return { filteredMembers, counts };
+  }, [members, searchTerm]);
+
+  const { visible, page, pageCount, setPage } = usePagination(filteredMembers);
+  const groupedData = React.useMemo(() => {
+    const groups = new Map<string, Map<string, Member[]>>();
+    for (const member of visible) {
+      const department = departmentName(member);
+      const team = teamNameFor(member);
+      const teams = groups.get(department) ?? new Map<string, Member[]>();
+      const people = teams.get(team) ?? [];
+      people.push(member);
+      teams.set(team, people);
+      groups.set(department, teams);
+    }
+    return groups;
+  }, [visible]);
+
+  useEffect(() => {
+    if (!searchTerm.trim()) return;
+    const allKeys = new Set<string>();
+    for (const [dept, teams] of groupedData) {
+      allKeys.add(dept);
+      for (const team of teams.keys()) allKeys.add(`${dept}::${team}`);
+    }
+    setExpandedNodes(allKeys);
   }, [searchTerm, groupedData]);
 
   const toggleNode = (nodeId: string) => {
@@ -202,7 +194,7 @@ export default function TeamPage() {
       <main className="max-w-5xl mx-auto p-3 sm:p-4 md:p-6">
         {/* Search Bar */}
         <div className="mb-6 relative">
-          <Input placeholder="Tìm theo tên hoặc email..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} leftIcon={<Search className="w-4 h-4" />} />
+          <Input placeholder="Tìm theo tên hoặc email..." value={searchTerm} onChange={(e) => { setSearchTerm(e.target.value); setPage(0); }} leftIcon={<Search className="w-4 h-4" />} />
         </div>
 
         {/* List Member - Tree View */}
@@ -219,9 +211,9 @@ export default function TeamPage() {
           />
         ) : (
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-            {Object.entries(groupedData).sort(([a], [b]) => a.localeCompare(b)).map(([deptName, teams]) => {
+            {Array.from(groupedData).map(([deptName, teams]) => {
               const isDeptExpanded = expandedNodes.has(deptName);
-              const deptMemberCount = Object.values(teams).flat().length;
+              const deptMemberCount = counts.get(deptName)?.total;
 
               return (
                 <div key={deptName} className="border-b border-slate-100 last:border-0">
@@ -251,7 +243,7 @@ export default function TeamPage() {
                   {/* Teams (Children of Dept) */}
                   {isDeptExpanded && (
                     <div className="pr-2 md:pl-6 bg-white overflow-hidden">
-                      {Object.entries(teams).sort(([a], [b]) => a.localeCompare(b)).map(([teamName, membersInTeam]) => {
+                      {Array.from(teams).map(([teamName, membersInTeam]) => {
                         const teamNodeId = `${deptName}::${teamName}`;
                         const isTeamExpanded = expandedNodes.has(teamNodeId);
 
@@ -268,7 +260,7 @@ export default function TeamPage() {
                                 </button>
                                 <Building2 className="w-4 h-4 md:w-5 md:h-5 text-emerald-500 shrink-0" />
                                 <h3 className="font-semibold text-sm md:text-base text-slate-700 truncate">{teamName}</h3>
-                                <span className="text-slate-400 text-[10px] md:text-xs ml-1 shrink-0">({membersInTeam.length})</span>
+                                <span className="text-slate-400 text-[10px] md:text-xs ml-1 shrink-0">({counts.get(deptName)?.teams.get(teamName)})</span>
                               </div>
                               <button
                                 onClick={(e) => {
@@ -318,12 +310,13 @@ export default function TeamPage() {
             })}
           </div>
         )}
+        {!isLoadingData && <Pagination label="nhân sự" page={page} pageCount={pageCount} onChange={setPage} />}
       </main>
 
       <MemberFormModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        onSuccess={() => { fetchMembers(); fetchDepartmentSuggestions(); }}
+        onSuccess={fetchMembers}
         editingMember={editingMember}
         userId={user!.uid}
         departmentSuggestions={deptSuggestions}

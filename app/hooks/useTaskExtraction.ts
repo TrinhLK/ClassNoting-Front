@@ -1,9 +1,8 @@
 "use client";
-import { hydrateMeeting } from "../lib/db/meetingDb";
 import { meetingEvidence } from "../lib/meeting-evidence";
 import { useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { Meeting, Member, updateMeetingProcess } from "../lib/db";
+import { Meeting, getMeetingById, getMembers, updateMeetingProcess } from "../lib/db";
 import { useGlobalUI } from "../context/GlobalUIProvider";
 import { parseAiJson } from "../lib/json-parser";
 import { postGemini } from "../lib/api";
@@ -15,7 +14,7 @@ export function useTaskExtraction() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [selectedMeeting, setSelectedMeeting] = useState<Meeting | null>(null);
 
-  const extractActionItems = useCallback(async (meeting: Meeting, members: Member[]) => {
+  const extractActionItems = useCallback(async (meeting: Meeting) => {
     if (meeting.actionItems && meeting.actionItems.length > 0) {
       const ok = await confirm({
         title: "Cảnh báo làm lại",
@@ -26,16 +25,16 @@ export function useTaskExtraction() {
       if (!ok) return;
     }
 
-    if (!meeting.segments) {
-      toast.error("Cuộc họp này chưa có nội dung transcript!");
-      return;
-    }
-
     setSelectedMeeting(meeting);
     setIsProcessing(true);
 
     try {
-      meeting = await hydrateMeeting(meeting);
+      const [full, members] = await Promise.all([getMeetingById(meeting.id), getMembers(meeting.userId)]);
+      if (!full?.segments || full.userId !== meeting.userId || full.isDeleted) {
+        toast.error("Không thể tải nội dung cuộc họp.");
+        return;
+      }
+      meeting = full;
       const fullTranscript = meetingEvidence(meeting);
 
       const uniqueDepartments = Array.from(new Set(members.map((m) => m.department).filter(Boolean)));
