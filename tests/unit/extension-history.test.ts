@@ -118,6 +118,43 @@ it("persists all attendance snapshots through retries, preview bounds and meetin
   expect(restored.participants).toEqual(full.participants);
 });
 
+it("opens an owner's long recording from the stored preview and reads only the requested transcript pages", async () => {
+  const segments = Array.from({ length: 210 }, (_, index) =>
+    mockSegment({ id: `s${index}`, start: index * 10, end: index * 10 + 4, text: `Đoạn ${index}` }));
+  const meeting = mockMeeting({ id: "owner-paged", userId: "u", contentPaged: true, duration: 2100, segments,
+    participants: [{ name: "An" }], chatMessages: [{ id: "c1", text: "Bình luận", sender: "An", timestamp: 1 }] });
+  await saveMeetingContent(meeting);
+  const reads = vi.spyOn(db, "getAll");
+  const read = (query: string, id = meeting.id) => readMeetingContent(
+    new Request(`https://noting.io.vn/content?${query}`), { params: Promise.resolve({ id }) });
+  try {
+    const initial = await (await read("view=initial")).json();
+    expect(initial.playback).toMatchObject({ firstPagePreview: true, pageCount: 4 });
+    expect(initial.segments.map((segment: { id: string }) => segment.id)).toEqual(segments.slice(0, 6).map(segment => segment.id));
+    expect(initial).not.toHaveProperty("chatMessages");
+    expect(initial).not.toHaveProperty("participants");
+    expect(reads).not.toHaveBeenCalled();
+
+    expect((await (await read("view=transcript&page=0")).json()).segments).toEqual(segments.slice(0, 60));
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(reads.mock.calls[0]).toHaveLength(2);
+    expect((await (await read("view=transcript&page=2")).json()).segments).toEqual(segments.slice(120, 180));
+    expect(await (await read("view=chat")).json()).toMatchObject({ chatMessages: meeting.chatMessages });
+    expect(await (await read("view=participants")).json()).toMatchObject({ sharedAttendance: [{ name: "An", commentCount: 1 }] });
+    expect((await (await read("")).json()).segments).toEqual(segments);
+    expect((await read("view=transcript&page=4")).status).toBe(400);
+
+    await saveMeetingContent({ ...meeting, id: "private", userId: "other", shareToken: "public" });
+    expect((await read("view=initial&shareToken=public", "private")).status).toBe(403);
+    delete store.get(`meetings/${meeting.id}`).sharePreview;
+    const legacy = await (await read("view=initial")).json();
+    expect(legacy.playback.firstPagePreview).toBe(false);
+    expect(legacy.segments).toEqual(segments.slice(0, 60));
+  } finally {
+    reads.mockRestore();
+  }
+});
+
 it("enables and disables attendance on the existing link without replacing the meeting", async () => {
   const meeting = mockMeeting({ id: "m1", userId: "u", shareToken: "existing-link", participants: [{ id: "p1", name: "An" }] });
   await saveMeetingContent(meeting);

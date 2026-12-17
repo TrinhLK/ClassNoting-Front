@@ -55,6 +55,7 @@ export default function DashboardState({
   onLive,
   onUseSample,
   onOpenMeeting,
+  onPrefetchMeeting,
   refreshSignal,
   onReprocess,
   onOpenDrive
@@ -63,6 +64,7 @@ export default function DashboardState({
   onLive: (language: "vi" | "en", title?: string, objectives?: string) => void;
   onUseSample: () => void;
   onOpenMeeting: (m: Meeting) => void;
+  onPrefetchMeeting?: (m: Meeting) => void;
   onReprocess: (m: Meeting) => void;
   onOpenDrive: () => void;
   refreshSignal: number;
@@ -415,6 +417,7 @@ export default function DashboardState({
                   onToggleSelect={toggleSelect}
                   onToggleSelectAll={toggleSelectAll}
                   onOpenMeeting={onOpenMeeting}
+                  onPrefetchMeeting={onPrefetchMeeting}
                   onReprocess={onReprocess}
                   onFinalizeDraft={handleFinalizeDraft}
                   onMoveToTrash={handleMoveToTrash}

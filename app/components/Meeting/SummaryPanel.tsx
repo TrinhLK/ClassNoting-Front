@@ -19,12 +19,13 @@ interface SummaryPanelProps {
   meeting: Meeting;
   isReadOnly: boolean;
   activeTab: MeetingTab;
+  partialTranscript?: boolean;
   onEdit: () => void;
   onScrollToSegment: (time: number) => void;
 }
 
 export default function SummaryPanel({
-  meeting, isReadOnly, activeTab, onEdit, onScrollToSegment
+  meeting, isReadOnly, activeTab, onEdit, onScrollToSegment, partialTranscript
 }: SummaryPanelProps) {
   const { toast } = useGlobalUI();
   const [objectives, setObjectives] = useState(meeting.objectives || "");
@@ -253,10 +254,10 @@ export default function SummaryPanel({
               <span className="text-slate-500">Duration</span>
               <span className="font-mono font-medium text-slate-700">{formatTimeCode(meeting.duration)}</span>
             </div>
-            <div className="flex justify-between border-b border-dashed border-slate-100 pb-2">
+            {!partialTranscript && <div className="flex justify-between border-b border-dashed border-slate-100 pb-2">
               <span className="text-slate-500">Segments</span>
               <span className="font-mono font-medium text-slate-700">{meeting.segments.length}</span>
-            </div>
+            </div>}
             <div className="flex justify-between">
               <span className="text-slate-500">Format</span>
               <span className="font-mono font-medium uppercase text-slate-700">AUDIO</span>

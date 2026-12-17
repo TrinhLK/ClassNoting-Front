@@ -100,17 +100,24 @@ export const getAllDraftsMeta = async (userId: string): Promise<DraftMeta[]> => 
     });
 };
 
+export async function getDraftMeta(draftId: string): Promise<DraftMeta | undefined> {
+    const db = await openDB();
+    return readDraftMeta(db, draftId);
+}
+
+function readDraftMeta(db: IDBDatabase, draftId: string): Promise<DraftMeta | undefined> {
+    return new Promise((resolve, reject) => {
+        const request = db.transaction(META_STORE, "readonly").objectStore(META_STORE).get(draftId);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+
 export const getDraftFull = async (draftId: string): Promise<{ meta: Meeting, audioBlob: Blob } | null> => {
     const db = await openDB();
 
     // 1. Get Meta
-    const metaPromise = new Promise<DraftMeta>((resolve, reject) => {
-        const tx = db.transaction(META_STORE, "readonly");
-        const store = tx.objectStore(META_STORE);
-        const req = store.get(draftId);
-        req.onsuccess = (e) => resolve((e.target as IDBRequest).result);
-        req.onerror = (e) => reject((e.target as IDBRequest).error);
-    });
+    const metaPromise = readDraftMeta(db, draftId);
 
     // 2. Get Audio Chunks
     const audioPromise = new Promise<Blob[]>((resolve, reject) => {

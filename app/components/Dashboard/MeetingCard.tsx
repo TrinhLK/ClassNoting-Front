@@ -19,6 +19,7 @@ interface MeetingCardProps {
   isFinalizing: boolean;
   onToggleSelect: () => void;
   onOpen: () => void;
+  onPrefetch?: () => void;
   onReprocess: () => void;
   onFinalizeDraft: () => void;
   onMoveToTrash: () => void;
@@ -39,12 +40,15 @@ const REPROCESS_STATUS: MeetingStatus[] = [
 
 export default function MeetingCard({
   meeting, backups, onRemoveBackup, currentTab, isSelected, isFinalizing,
-  onToggleSelect, onOpen, onReprocess, onFinalizeDraft,
+  onToggleSelect, onOpen, onPrefetch, onReprocess, onFinalizeDraft,
   onMoveToTrash, onRestore, onDeleteForever, onRename
 }: MeetingCardProps) {
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(meeting.title);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const prefetchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => clearTimeout(prefetchTimer.current), []);
 
   useEffect(() => {
     if (isEditingTitle && titleInputRef.current) {
@@ -111,6 +115,12 @@ export default function MeetingCard({
   return (
     <div
       onClick={() => !isEditingTitle && canOpen && onOpen()}
+      onPointerEnter={event => {
+        if (event.pointerType === "mouse" && canOpen && !isEditingTitle && onPrefetch) {
+          prefetchTimer.current = setTimeout(onPrefetch, 100);
+        }
+      }}
+      onPointerLeave={() => clearTimeout(prefetchTimer.current)}
       className={cn(
         "group rounded-xl border bg-white p-3 transition-all sm:p-4",
         isSelected
@@ -228,7 +238,7 @@ export default function MeetingCard({
 
           {(meeting.status === MEETING_STATUS.COMPLETED || meeting.status === MEETING_STATUS.TRANSCRIBED) && (
             <Tooltip content="Xem / Sửa">
-              <button onClick={onOpen} className="p-2 text-primary-600 hover:bg-primary-50 rounded-lg transition-colors">
+              <button onClick={onOpen} onFocus={onPrefetch} className="p-2 text-primary-600 hover:bg-primary-50 rounded-lg transition-colors">
                 <Edit3 className="w-4 h-4" />
               </button>
             </Tooltip>

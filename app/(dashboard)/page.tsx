@@ -19,6 +19,7 @@ import { useMinuteBalance } from "../hooks/useMinuteBalance";
 import { LOW_BALANCE_MS } from "../lib/minute-plan";
 import Link from "next/link";
 import { snapshotMeetingForReprocess } from "../lib/reprocessBackup";
+import { readOwnerMeetingView, startOpeningMeeting } from "../lib/db/owner-meeting-view";
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -29,6 +30,13 @@ export default function DashboardPage() {
   const [isDriveModalOpen, setIsDriveModalOpen] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const submittingRetries = useRef(new Set<string>());
+
+  const prefetchMeeting = useCallback((meeting: Meeting) => {
+    if (user && user.uid === meeting.userId) {
+      void import("./meeting/[id]/MeetingDetail").catch(() => {});
+      if (meeting.status !== MEETING_STATUS.DRAFT) void readOwnerMeetingView(user, meeting.id).catch(() => {});
+    }
+  }, [user]);
 
   const triggerRefresh = useCallback(() => {
     setRefreshSignal((prev) => prev + 1);
@@ -149,7 +157,12 @@ export default function DashboardPage() {
           if (objectives) params.set("objectives", objectives);
           router.push(`/live?${params.toString()}`);
         }}
-        onOpenMeeting={(m) => router.push(`/meeting/${m.id}`)}
+        onPrefetchMeeting={prefetchMeeting}
+        onOpenMeeting={(m) => {
+          startOpeningMeeting(m);
+          prefetchMeeting(m);
+          router.push(`/meeting/${encodeURIComponent(m.id)}`);
+        }}
         onReprocess={handleReprocess}
         onOpenDrive={() => setIsDriveModalOpen(true)}
       />

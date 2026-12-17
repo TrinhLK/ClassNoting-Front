@@ -18,10 +18,8 @@ import { useMinuteBalance } from "../hooks/useMinuteBalance";
 import { checkMeetingPremium, getShareAttendanceSetting } from "../lib/minute-client";
 import { PREMIUM_REQUIRED } from "../lib/minute-plan";
 import Link from "next/link";
-import TemplateManagerModal from "./TemplateManagerModal";
-import DocsFillModal from "./DocsFillModal";
+import dynamic from "next/dynamic";
 import TranscriptRow from "./TranscriptRow";
-import SummaryPanel from "./Meeting/SummaryPanel";
 import TabSwitcher from "./Meeting/TabSwitcher";
 import ChatPanel from "./Meeting/ChatPanel";
 import AttendancePanel from "./Meeting/AttendancePanel";
@@ -36,6 +34,10 @@ import Button from "./ui/Button";
 import { SHARED_TRANSCRIPT_WINDOW } from "../lib/shared-playback";
 import type { SharedPlaybackControls } from "../hooks/useSharedPlayback";
 
+const TemplateManagerModal = dynamic(() => import("./TemplateManagerModal"));
+const DocsFillModal = dynamic(() => import("./DocsFillModal"));
+const SummaryPanel = dynamic(() => import("./Meeting/SummaryPanel"));
+
 export default function MeetingDetailState({
   meeting: initialMeeting,
   audioSrc,
@@ -43,7 +45,8 @@ export default function MeetingDetailState({
   onEdit,
   onSummarize,
   sharedAttendance,
-  sharedPlayback,
+  sharedPlayback: paging,
+  loadFullMeeting,
   isReadOnly = false
 }: {
   meeting: Meeting,
@@ -53,6 +56,7 @@ export default function MeetingDetailState({
   onSummarize?: (meeting: Meeting, text: string, templateStructure?: string, wordTemplate?: MeetingTemplate) => void,
   sharedAttendance?: ParticipantSummary[];
   sharedPlayback?: SharedPlaybackControls;
+  loadFullMeeting?: (meeting: Meeting) => Promise<Meeting>;
   isReadOnly?: boolean;
 }) {
   const { toast } = useGlobalUI();
@@ -63,6 +67,9 @@ export default function MeetingDetailState({
   const [includeAttendance, setIncludeAttendance] = useState<boolean | null>(null);
   const [hasReprocessBackup, setHasReprocessBackup] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
+  const [hasFullTranscript, setHasFullTranscript] = useState(false);
+  const sharedPlayback = hasFullTranscript ? undefined : paging;
+  const readFullMeeting = hasFullTranscript ? undefined : loadFullMeeting;
 
   const {
     meeting, setMeeting,
@@ -71,7 +78,7 @@ export default function MeetingDetailState({
     filteredSpeakerId, setFilteredSpeakerId,
     handleShare,
     handleSummarizeRequest,
-  } = useMeetingDetail(initialMeeting, onSummarize, onBack, toast);
+  } = useMeetingDetail(initialMeeting, onSummarize, onBack, toast, readFullMeeting);
 
   useEffect(() => {
     setHasReprocessBackup(getReprocessBackup(initialMeeting.id) !== null);
@@ -85,14 +92,18 @@ export default function MeetingDetailState({
     }
     setIsRestoring(true);
     try {
+      const full = readFullMeeting ? await readFullMeeting(meeting) : meeting;
       const restored: Meeting = {
-        ...meeting,
+        ...full,
         segments: backup.segments,
         speakers: backup.speakers,
         summary: backup.summary,
         status: backup.status,
       };
-      await updateMeetingProcess(meeting.id, {
+      if (meeting.contentPaged && loadFullMeeting) {
+        const { restoreOwnerTranscript } = await import("../lib/db/owner-meeting-view");
+        await restoreOwnerTranscript(restored);
+      } else await updateMeetingProcess(meeting.id, {
         segments: backup.segments,
         speakers: backup.speakers,
         summary: backup.summary ?? deleteFieldValue<string | undefined>(),
@@ -102,6 +113,7 @@ export default function MeetingDetailState({
       });
       clearReprocessBackup(meeting.id);
       setMeeting(restored);
+      setHasFullTranscript(true);
       setHasReprocessBackup(false);
       toast.success("Đã khôi phục bản trước khi xử lý lại.");
     } catch (err) {
@@ -109,7 +121,7 @@ export default function MeetingDetailState({
     } finally {
       setIsRestoring(false);
     }
-  }, [initialMeeting.id, meeting, setMeeting, toast]);
+  }, [initialMeeting.id, meeting, setMeeting, toast, readFullMeeting, loadFullMeeting]);
 
   const {
     audioRef, isPlaying, currentTime, duration, playbackRate,
@@ -117,7 +129,7 @@ export default function MeetingDetailState({
     togglePlay, seekTo, skipTime, togglePlaybackRate, formatTime,
   } = useAudioPlayer(meeting.duration || 0);
 
-  const { exportParticipants, exportTxt, exportDocx, exportPdf, downloadAudio } = useExport(meeting, toast, audioSrc);
+  const { exportParticipants, exportTxt, exportDocx, exportPdf, downloadAudio } = useExport(meeting, toast, audioSrc, readFullMeeting);
 
   const guardExport = (action: () => void | Promise<void>) => async () => {
     try {
@@ -140,14 +152,15 @@ export default function MeetingDetailState({
     : segments;
 
   const isExtensionMeeting = meeting.source === "extension" || Boolean(meetingExtensionSessionId(meeting));
-  const showChatTab = sharedPlayback
-    ? sharedPlayback.chatCount !== 0
-    : chatMessages.length > 0 || (!isReadOnly && isExtensionMeeting);
+  const showChatTab = (!isReadOnly && isExtensionMeeting) || (sharedPlayback
+    ? sharedPlayback.chatCount !== 0 : chatMessages.length > 0);
   const chatCount = sharedPlayback && !sharedPlayback.chat?.data ? sharedPlayback.chatCount : chatMessages.length;
-  const attendance = useMemo(() => isReadOnly
-    ? sharedPlayback?.attendance?.data?.sharedAttendance ?? sharedAttendance ?? []
+  const pagedAttendance = sharedPlayback?.attendance?.data;
+  const usesPaging = !!sharedPlayback;
+  const attendance = useMemo(() => usesPaging || isReadOnly
+    ? pagedAttendance?.sharedAttendance ?? sharedAttendance ?? []
     : summarizeParticipants(meeting),
-  [isReadOnly, sharedPlayback?.attendance?.data, sharedAttendance, meeting]);
+  [isReadOnly, usesPaging, pagedAttendance, sharedAttendance, meeting]);
   const participantCount = sharedPlayback && !sharedPlayback.attendance?.data ? sharedPlayback.participantCount : attendance.length;
   const showChatPanel = showChatTab && activeTab === "chat";
   const hasAttendance = participantCount !== 0 || (!isReadOnly && isExtensionMeeting);
@@ -200,7 +213,7 @@ export default function MeetingDetailState({
   }
 
   const openShare = async () => {
-    if (!participantCount) return handleShare();
+    if (participantCount === 0 && !isExtensionMeeting) return handleShare();
     setIncludeAttendance(null);
     setShareSettingsOpen(true);
     try {
@@ -229,7 +242,10 @@ export default function MeetingDetailState({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 max-w-full flex-col bg-slate-50 font-sans text-slate-900">
-      {!isReadOnly && <RefinementControl meeting={meeting} onUpdate={setMeeting} />}
+      {!isReadOnly && <RefinementControl meeting={meeting} onUpdate={updated => {
+        setMeeting(updated);
+        setHasFullTranscript(true);
+      }} />}
       <Modal
         isOpen={shareSettingsOpen}
         title="Chia sẻ cuộc họp"
@@ -402,12 +418,16 @@ export default function MeetingDetailState({
             ) : showChatPanel ? (
               sharedPlayback && sharedPlayback.chat?.status !== "ready"
                 ? <SharedSectionStatus label="bình luận" error={sharedPlayback.chat?.status === "error"} onRetry={sharedPlayback.loadChat} />
-                : <ChatPanel messages={chatMessages} stats={meeting.chatStats} />
-            ) : sharedPlayback && sharedPlayback.transcript?.status !== "ready" ? (
+                : <ChatPanel messages={chatMessages} stats={sharedPlayback?.chat?.data?.chatStats ?? meeting.chatStats} />
+            ) : sharedPlayback && !sharedPlayback.transcript?.data ? (
               <SharedSectionStatus label="đoạn transcript" error={sharedPlayback.transcript?.status === "error"}
                 onRetry={() => sharedPlayback.selectPage(sharedPlayback.page)} />
             ) : (
               <div className="p-3 md:p-8 space-y-2">
+                {sharedPlayback && sharedPlayback.transcript?.status !== "ready" && (
+                  <SharedSectionStatus label="phần còn lại của đoạn transcript" error={sharedPlayback.transcript?.status === "error"}
+                    onRetry={() => sharedPlayback.selectPage(sharedPlayback.page)} />
+                )}
                 {filteredSegments.length === 0 && (
                   <p className="text-slate-400 text-center py-10">Chưa có nội dung transcript.</p>
                 )}
@@ -429,7 +449,8 @@ export default function MeetingDetailState({
                       onRenameSpeaker={isReadOnly ? undefined : async (id, name) => {
                         try {
                           const updated = { ...meeting, speakers: speakers.map(s => s.id === id ? { ...s, name } : s) };
-                          await saveMeeting(updated);
+                          if (paging) await updateMeetingProcess(meeting.id, { speakers: updated.speakers });
+                          else await saveMeeting(updated);
                           setMeeting(updated);
                           toast.success("Đã lưu tên người nói");
                         } catch {
@@ -452,6 +473,7 @@ export default function MeetingDetailState({
         {/* Summary Panel */}
         <SummaryPanel
           meeting={meeting}
+          partialTranscript={!!sharedPlayback && (meeting.contentPaged || sharedPlayback.pageCount > 1)}
           isReadOnly={isReadOnly}
           activeTab={activeTab}
           onEdit={onEdit}
@@ -463,7 +485,7 @@ export default function MeetingDetailState({
       <MeetingAudioPlayer
         audioRef={audioRef}
         audioSrc={audioSrc}
-        preload={isReadOnly ? "none" : undefined}
+        preload="none"
         isPlaying={isPlaying}
         currentTime={currentTime}
         duration={duration}
@@ -482,7 +504,7 @@ export default function MeetingDetailState({
         formatTimeCode={formatTime}
       />
 
-      <TemplateManagerModal
+      {showTemplateModal && canUsePremium && <TemplateManagerModal
         isOpen={showTemplateModal && canUsePremium}
         onClose={() => setShowTemplateModal(false)}
         onSelectTemplate={(template: MeetingTemplate) => {
@@ -491,9 +513,9 @@ export default function MeetingDetailState({
         }}
         actionText="Sử dụng mẫu này"
         actionIcon="sparkles"
-      />
+      />}
 
-      <DocsFillModal
+      {showDocsFill && canUsePremium && <DocsFillModal
         isOpen={showDocsFill && canUsePremium}
         onClose={() => setShowDocsFill(false)}
         context={{
@@ -502,7 +524,7 @@ export default function MeetingDetailState({
           speakers: (meeting.speakers || []).map((s) => s.name),
           objectives: meeting.objectives || undefined,
         }}
-      />
+      />}
     </div>
   );
 }

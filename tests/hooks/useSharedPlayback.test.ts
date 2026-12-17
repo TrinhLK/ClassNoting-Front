@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { useSharedPlayback } from "@/app/hooks/useSharedPlayback";
+import { useMeetingPlayback, useSharedPlayback } from "@/app/hooks/useSharedPlayback";
 import { mockMeeting, mockSegment } from "@/tests/helpers/fixtures";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -48,4 +48,20 @@ it("retries a failed window without reloading the first one", async () => {
   act(() => result.current.selectPage(1));
   await waitFor(() => expect(result.current.transcript?.status).toBe("ready"));
   expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the owner's preview visible during lazy loading and retry", async () => {
+  const preview = mockSegment({ id: "preview", start: 3, end: 3 });
+  const firstPage = [mockSegment({ id: "full", start: 3, end: 17 })];
+  const fetchSection = vi.fn()
+    .mockResolvedValueOnce(new Response("", { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ segments: firstPage }));
+  const { result } = renderHook(() => useMeetingPlayback([preview],
+    { pageCount: 6, chatCount: null, participantCount: null, firstPagePreview: true }, fetchSection));
+  expect(result.current.transcript?.data?.segments).toEqual([preview]);
+  await waitFor(() => expect(result.current.transcript?.status).toBe("error"));
+  expect(result.current.transcript?.data?.segments).toEqual([preview]);
+  act(() => result.current.selectPage(0));
+  await waitFor(() => expect(result.current.transcript?.data?.segments).toEqual(firstPage));
+  expect(fetchSection.mock.calls.map(([query]) => query)).toEqual(["view=transcript&page=0", "view=transcript&page=0"]);
 });

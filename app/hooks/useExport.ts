@@ -3,7 +3,6 @@ import { useCallback, useRef } from "react";
 import { saveAs } from "file-saver";
 import { Meeting } from "../lib/db";
 import { escapeHtml, summaryToHtml } from "../lib/docx/pdfRenderer";
-import { buildSummaryDocx, parseSummaryToDocx } from "../lib/docx/parser";
 import { formatTime, formatDate } from "../lib/format";
 import { stripLeadingCommas, normalizeMinuteMarkdown, stripEvidenceReferences, stripTimestamps } from "../lib/text";
 
@@ -15,26 +14,30 @@ export function useExport(
     loading: (m: string) => unknown;
     dismiss: (id: string) => unknown;
   },
-  audioSrc = ""
+  audioSrc = "",
+  loadFullMeeting?: (meeting: Meeting) => Promise<Meeting>,
 ) {
   const wordExport = useRef<{key: string; result: Promise<Blob>} | null>(null);
   const exportParticipants = useCallback(async () => {
     const toastId=toast.loading("Đang xuất báo cáo người tham gia...") as string;
     try {
-      const { participantXlsx }=await import('../lib/reports/participant-xlsx');
-      const blob=await participantXlsx(meeting);
+      const [{ participantXlsx }, full] = await Promise.all([
+        import('../lib/reports/participant-xlsx'), loadFullMeeting ? loadFullMeeting(meeting) : meeting,
+      ]);
+      const blob=await participantXlsx(full);
       saveAs(blob,`${meeting.title.replace(/[<>:"/\\|?*]/g,'_')}_nguoi-tham-gia.xlsx`);
       toast.success('Đã xuất báo cáo người tham gia (.xlsx)');
     } catch {toast.error('Không thể xuất báo cáo người tham gia');}
     finally {toast.dismiss(toastId);}
-  }, [meeting, toast]);
+  }, [meeting, toast, loadFullMeeting]);
 
-  const exportTxt = useCallback(() => {
+  const exportTxt = useCallback(async () => {
     try {
-      const lines = meeting.segments.map((s) => `[${formatTime(s.start)}] ${s.text}`);
-      if (meeting.chatMessages && meeting.chatMessages.length > 0) {
+      const full = loadFullMeeting ? await loadFullMeeting(meeting) : meeting;
+      const lines = full.segments.map((s) => `[${formatTime(s.start)}] ${s.text}`);
+      if (full.chatMessages && full.chatMessages.length > 0) {
         lines.push("", "--- CHAT CUỘC HỌP ---");
-        for (const m of meeting.chatMessages) {
+        for (const m of full.chatMessages) {
           const t = new Date(m.timestamp).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
           lines.push(`[Chat ${t}] ${m.sender}: ${m.text}`);
         }
@@ -45,7 +48,7 @@ export function useExport(
     } catch {
       toast.error("Lỗi khi xuất file");
     }
-  }, [meeting, toast]);
+  }, [meeting, toast, loadFullMeeting]);
 
   const exportDocx = useCallback(async () => {
     let toastId = toast.loading(meeting.summaryWordTemplate ? "Đang chuẩn bị xuất Word theo mẫu gốc..." : "Đang xuất Word...") as string;
@@ -63,6 +66,7 @@ export function useExport(
         toast.success("Đã xuất Word theo định dạng mẫu gốc");
         return;
       }
+      const { buildSummaryDocx, parseSummaryToDocx } = await import("../lib/docx/parser");
       const cleanSummary = normalizeMinuteMarkdown(stripLeadingCommas(stripTimestamps(stripEvidenceReferences(meeting.summary || ""))));
       const nodes = parseSummaryToDocx(cleanSummary);
       const blob = await buildSummaryDocx(

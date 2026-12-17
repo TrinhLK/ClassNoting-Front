@@ -22,6 +22,7 @@ interface MeetingListViewProps {
   onToggleSelect: (id: string) => void;
   onToggleSelectAll: () => void;
   onOpenMeeting: (m: Meeting) => void;
+  onPrefetchMeeting?: (m: Meeting) => void;
   onReprocess: (m: Meeting) => void;
   onFinalizeDraft: (m: Meeting) => void;
   onMoveToTrash: (id: string) => void;
@@ -38,7 +39,7 @@ interface MeetingListViewProps {
 
 export default function MeetingListView({
   meetings, backups, onRemoveBackup, currentTab, selectedIds, loading, isFinalizing,
-  onToggleSelect, onOpenMeeting, onReprocess, onFinalizeDraft,
+  onToggleSelect, onOpenMeeting, onPrefetchMeeting, onReprocess, onFinalizeDraft,
   onMoveToTrash, onRestore, onDeleteForever, onRename,
   onMoveSelectedToTrash, onDeleteSelected, onEmptyTrash, onClearSelection,
   onNavigateToUpload, onNavigateToLive
@@ -209,6 +210,7 @@ export default function MeetingListView({
               isFinalizing={isFinalizing === m.id}
               onToggleSelect={() => onToggleSelect(m.id)}
               onOpen={() => onOpenMeeting(m)}
+              onPrefetch={() => onPrefetchMeeting?.(m)}
               onReprocess={() => onReprocess(m)}
               onFinalizeDraft={() => onFinalizeDraft(m)}
               onMoveToTrash={() => onMoveToTrash(m.id)}
