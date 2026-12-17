@@ -89,6 +89,12 @@ def profile_lock(profile_id):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise JobError("Hồ sơ đang được dùng để đăng nhập hoặc ghi âm.") from error
+        # The app lock covers both login and recording. Chrome's symlinks can
+        # survive a container exit and refer to its old PID namespace.
+        for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+            marker = path / "chromium" / name
+            if marker.is_symlink():
+                marker.unlink()
         yield path
 
 
@@ -104,7 +110,7 @@ def chromium_options(profile, audio=True):
 
 def login(profile_id):
     # A human operator must connect through the SSH tunnel and handle Google sign-in.
-    display = init_gui()
+    display = None if Path("/tmp/.X11-unix/X99").exists() else init_gui()
     try:
         with profile_lock(profile_id) as profile:
             browser = subprocess.Popen([
@@ -130,7 +136,8 @@ def login(profile_id):
             finally:
                 stop(browser)
     finally:
-        stop(display)
+        if display is not None:
+            stop(display)
 
 
 def link(uid, email):
@@ -138,11 +145,32 @@ def link(uid, email):
     with profile_lock(profile_id) as profile:
         if not (profile / "chromium" / "Default").is_dir():
             raise JobError("Cần đăng nhập trực tiếp trong Chromium trước.")
+        verify_account(profile, email)
         result = api(client(), "profile", uid=uid, email=email)
         if result["profileId"] != profile_id:
             raise RuntimeError("Profile mismatch")
         (profile / "linked").touch(mode=0o600, exist_ok=True)
     say("Profile registered.")
+
+
+def verify_account(profile, email):
+    driver = browser_for(profile)
+    try:
+        for page in ("https://myaccount.google.com/?hl=en", "https://myaccount.google.com/email?hl=en"):
+            driver.get(page)
+            for _ in range(5):
+                if urlsplit(driver.current_url).hostname == "accounts.google.com":
+                    raise JobError("Google yêu cầu đăng nhập lại trong Chromium.")
+                names = [element.get_attribute("aria-label") or ""
+                         for element in driver.find_elements(By.CSS_SELECTOR, "[aria-label*='@']")]
+                names.append(driver.find_element(By.TAG_NAME, "body").text)
+                addresses = re.findall(r"[\w.+-]+@[\w.-]+\.[\w-]+", " ".join(names).casefold())
+                if email.casefold() in addresses:
+                    return
+                time.sleep(1)
+        raise JobError("Không xác minh được email đang đăng nhập trong hồ sơ Chromium.")
+    finally:
+        driver.quit()
 
 
 def browser_for(profile):
