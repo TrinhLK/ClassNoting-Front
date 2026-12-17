@@ -10,7 +10,7 @@ export async function GET(req: Request) {
   try {
     const recipient = momoRecipient();
     const order = recipient && await getMinuteOrder(auth.uid);
-    const qr = recipient && order && !order.paidAt
+    const qr = recipient && order && !order.paidAt && !order.provider
       ? await getMomoOrderQr(recipient.phone, order.reference) : { qrImage: null, prefilled: false };
     return NextResponse.json(qr, { headers });
   } catch {

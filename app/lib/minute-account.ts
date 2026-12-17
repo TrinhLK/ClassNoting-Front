@@ -2,6 +2,8 @@ import { getAdminDb } from "./firebase-admin";
 import { SYSTEM_ADMIN_UID } from "./admin-identity";
 import { FREE_RECORDING_MINUTES, MINUTE_PACK, MINUTE_ORDER_REFERENCE, MOMO_TRANSACTION_ID, PREMIUM_MINIMUM_MS, PREMIUM_REQUIRED } from "./minute-plan";
 import type { MinuteBalance, MinuteOrder, RecordingAllowance } from "./minute-plan";
+import type { MomoGateway, MomoResult } from "./momo-gateway";
+import { momoOrderInfo } from "./momo-gateway";
 
 const LEASE_MS = 90_000;
 const MAX_PACKS = 1000;
@@ -155,7 +157,7 @@ export async function createMinuteOrder(uid: string) {
   const { db, order } = refs(uid);
   return db.runTransaction(async tx => {
     const existing = (await tx.get(order)).data() as MinuteOrder | undefined;
-    if (existing && !existing.paidAt) return existing;
+    if (existing && !existing.paidAt && !existing.failedAt) return existing;
     const next: MinuteOrder = {
       reference: `EZN${crypto.randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`,
       createdAt: Date.now(),
@@ -177,7 +179,7 @@ export async function reportMinutePayment(uid: string, value: unknown) {
   const result = await db.runTransaction(async tx => {
     const [orderDoc, receiptDoc] = await Promise.all([tx.get(order), tx.get(receipt)]);
     const pending = orderDoc.data() as MinuteOrder | undefined;
-    if (!pending || pending.reference !== reference || pending.paidAt || receiptDoc.exists) {
+    if (!pending || pending.provider || pending.reference !== reference || pending.paidAt || receiptDoc.exists) {
       return new MinuteAccountError("PAYMENT_ALREADY_HANDLED", "Đơn đã được xử lý hoặc mã giao dịch đã được sử dụng.", 409);
     }
     if (pending.reportedTransactionId === transactionId) return pending;
@@ -223,7 +225,7 @@ export async function adjustMinuteAccount(adminUid: string, uid: string, value: 
       const [orderDoc, receiptDoc] = await Promise.all([tx.get(order), tx.get(receipt)]);
       const pending = orderDoc.data() as MinuteOrder | undefined;
       if (receiptDoc.exists && receiptDoc.data()?.uid === uid && receiptDoc.data()?.reference === reference) return previous;
-      if (receiptDoc.exists || !pending || pending.reference !== reference || pending.paidAt) {
+      if (receiptDoc.exists || !pending || pending.provider || pending.reference !== reference || pending.paidAt) {
         return new MinuteAccountError("PAYMENT_ALREADY_HANDLED", "Mã yêu cầu hoặc giao dịch đã được xử lý hoặc không khớp.", 409);
       }
       tx.set(receipt, { uid, reference, confirmedAt: now, priceVnd: MINUTE_PACK.priceVnd });
@@ -244,4 +246,113 @@ export async function adjustMinuteAccount(adminUid: string, uid: string, value: 
   });
   if (result instanceof MinuteAccountError) throw result;
   return result;
+}
+
+export type MerchantMinuteOrder = MinuteOrder & {
+  uid: string; partnerCode: string; amount: number; minutes: number; transactionId?: string;
+};
+
+const merchantOrders = (config: MomoGateway) => getAdminDb().collection(
+  config.mode === "production" ? "server_momo_gateway_orders" : "server_momo_sandbox_orders",
+);
+const merchantCurrent = (config: MomoGateway, uid: string) => config.mode === "production" ? refs(uid).order
+  : getAdminDb().collection("server_momo_sandbox_current").doc(uid);
+
+export async function reserveMomoCheckout(config: MomoGateway, uid: string): Promise<MinuteOrder> {
+  if (config.mode === "production" && uid === SYSTEM_ADMIN_UID) {
+    throw new MinuteAccountError("ADMIN_UNLIMITED", "Tài khoản quản trị đã có phút không giới hạn.");
+  }
+  const ref = merchantCurrent(config, uid);
+  return getAdminDb().runTransaction(async tx => {
+    const existing = (await tx.get(ref)).data() as MinuteOrder | undefined;
+    if (existing && !existing.paidAt && !existing.failedAt) return existing;
+    const order: MinuteOrder = { reference: `EZN${crypto.randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`,
+      createdAt: Date.now(), provider: "momo-merchant" };
+    const details: MerchantMinuteOrder = { ...order, uid, partnerCode: config.partnerCode,
+      amount: MINUTE_PACK.priceVnd, minutes: MINUTE_PACK.minutes };
+    tx.create(merchantOrders(config).doc(order.reference), details);
+    tx.set(ref, order);
+    return order;
+  });
+}
+
+export async function getMomoCheckout(config: MomoGateway, uid: string): Promise<MinuteOrder | undefined> {
+  const current = (await merchantCurrent(config, uid).get()).data() as MinuteOrder | undefined;
+  return current?.provider === "momo-merchant" ? current : undefined;
+}
+
+export async function getMomoCheckoutDetails(config: MomoGateway, uid: string, reference: string) {
+  const order = (await merchantOrders(config).doc(reference).get()).data() as MerchantMinuteOrder | undefined;
+  if (!order || order.uid !== uid || order.partnerCode !== config.partnerCode) {
+    throw new MinuteAccountError("ORDER_NOT_FOUND", "Không tìm thấy đơn thanh toán MoMo.", 404);
+  }
+  return order;
+}
+
+export async function saveMomoCheckoutUrl(config: MomoGateway, uid: string, reference: string, checkoutUrl: string) {
+  const current = merchantCurrent(config, uid);
+  return getAdminDb().runTransaction(async tx => {
+    const order = (await tx.get(current)).data() as MinuteOrder | undefined;
+    if (order?.reference !== reference || order.paidAt || order.failedAt || order.checkoutUrl) return order;
+    const next = { ...order, checkoutUrl };
+    tx.set(current, next);
+    return next;
+  });
+}
+
+const terminalMomoFailures = new Set([1001, 1002, 1003, 1004, 1005, 1006, 1007, 1017, 1026, 4001, 4002, 4100]);
+
+// Used only with a verified IPN or a response read directly from the signed MoMo query API.
+export async function applyMomoPaymentResult(config: MomoGateway, result: MomoResult & { orderInfo?: string }) {
+  const { orderId, amount, partnerCode, requestId, resultCode, transId } = result;
+  const db = getAdminDb();
+  const purchase = merchantOrders(config).doc(orderId);
+  const outcome = await db.runTransaction(async tx => {
+    const order = (await tx.get(purchase)).data() as MerchantMinuteOrder | undefined;
+    if (!order) return new MinuteAccountError("ORDER_NOT_FOUND", "Không tìm thấy đơn MoMo.", 404);
+    if (order.partnerCode !== partnerCode || order.amount !== amount
+      || (requestId !== undefined && (requestId !== orderId || result.orderInfo !== momoOrderInfo(order)))) {
+      return new MinuteAccountError("PAYMENT_MISMATCH", "Giao dịch không khớp với đơn.", 409);
+    }
+    if (order.paidAt) {
+      if (resultCode === 0 && order.transactionId !== transId) {
+        return new MinuteAccountError("PAYMENT_MISMATCH", "Đơn đã ghi nhận một giao dịch khác.", 409);
+      }
+      return;
+    }
+    if (resultCode !== 0 && !terminalMomoFailures.has(resultCode)) return;
+    const now = Date.now();
+    const current = merchantCurrent(config, order.uid);
+    const active = (await tx.get(current)).data() as MinuteOrder | undefined;
+    if (resultCode !== 0) {
+      if (order.failedAt) return;
+      tx.update(purchase, { failedAt: now });
+      if (active?.reference === orderId) tx.set(current, { ...active, failedAt: now });
+      return;
+    }
+    if (!transId || !/^[1-9]\d{0,18}$/.test(transId)) {
+      return new MinuteAccountError("PAYMENT_MISMATCH", "Thiếu mã giao dịch MoMo hợp lệ.", 409);
+    }
+    const { account, legacy } = refs(order.uid);
+    const receipt = db.collection(config.mode === "production" ? "server_momo_receipts" : "server_momo_sandbox_receipts").doc(transId);
+    const production = config.mode === "production";
+    const [prior, saved, policy] = await Promise.all([
+      tx.get(receipt), production ? tx.get(account) : null, production ? tx.get(legacy) : null,
+    ]);
+    if (prior.exists) return new MinuteAccountError("PAYMENT_ALREADY_HANDLED", "Mã giao dịch MoMo đã được xử lý.", 409);
+    tx.create(receipt, { uid: order.uid, reference: orderId, confirmedAt: now, priceVnd: order.amount, source: "momo-merchant" });
+    tx.update(purchase, { paidAt: now, transactionId: transId });
+    if (active?.reference === orderId) tx.set(current, { ...active, paidAt: now });
+    if (production) {
+      const state = settle(asAccount(saved?.data(), policy?.data()?.unlimited === true), now);
+      const previous = balance(order.uid, state);
+      state.paidMs += order.minutes * 60_000;
+      tx.set(account, state);
+      tx.create(db.collection("server_admin_audit").doc(`momo-merchant-${orderId}`), {
+        targetUid: order.uid, action: "minutes_momo_merchant", previous, next: balance(order.uid, state),
+        reference: orderId, transactionId: transId, createdAt: now,
+      });
+    }
+  });
+  if (outcome instanceof MinuteAccountError) throw outcome;
 }

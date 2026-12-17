@@ -37,10 +37,10 @@ export async function listMinuteOrders(approved: boolean, cursor?: string) {
       return { uid: result.uid, reference: result.reference, date: result.confirmedAt, transactionId: doc.id };
     });
   } else {
-    const snapshot = await db.collection("server_minute_orders").select("reference", "createdAt", "paidAt", "reportedAt", "reportedTransactionId").get();
+    const snapshot = await db.collection("server_minute_orders").select("reference", "createdAt", "paidAt", "reportedAt", "reportedTransactionId", "provider").get();
     rows = snapshot.docs.flatMap(doc => {
       const order = doc.data() as MinuteOrder;
-      return order.paidAt ? [] : [{ uid: doc.id, reference: order.reference,
+      return order.paidAt || order.provider ? [] : [{ uid: doc.id, reference: order.reference,
         date: order.reportedAt ?? order.createdAt, transactionId: order.reportedTransactionId }];
     }).sort((a, b) => Number(!!b.transactionId) - Number(!!a.transactionId) || b.date - a.date);
   }

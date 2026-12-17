@@ -20,6 +20,12 @@ Trang `/settings#minutes` hiển thị số dư và yêu cầu thanh toán. Tran
 
 ## Bảo mật và vận hành
 
+### Cổng MoMo for Business
+
+- Đặt `MOMO_MERCHANT_MODE` là `sandbox` hoặc `production`, cùng `MOMO_MERCHANT_PARTNER_CODE`, `MOMO_MERCHANT_ACCESS_KEY`, `MOMO_MERCHANT_SECRET_KEY` và `MOMO_MERCHANT_ORIGIN` là origin HTTPS của EzNoting. Lưu các giá trị do M4B cấp trong Cloudflare Worker Secrets. Tách cấu hình Test và Production; chạy Test trên môi trường riêng khi đã phục vụ giao dịch thật.
+- Trong chế độ Test, tài khoản quản trị mở **Thiết lập → Phút ghi âm → Kiểm thử cổng MoMo** để tạo đơn rồi mở MoMo Test. Kết quả chỉ lưu trong các collection `server_momo_sandbox_*`. Sau khi được mở quyền Production, cấu hình bộ khóa thật và chọn `production` để dùng cổng cho đơn mới. Đơn VietQR cá nhân đang chờ vẫn được đối soát theo luồng cũ.
+- `POST /api/payments/momo/ipn` nhận IPN có chữ ký. Đơn Production thành công được ghi vào `server_momo_receipts` cùng lúc với việc cộng số phút và ghi nhật ký. Nút **Kiểm tra thanh toán** gọi API tra cứu MoMo đối với đơn đang chờ. Trang thanh toán dùng `payUrl` của MoMo.
+
 - Tất cả yêu cầu AI và thiết lập cần Firebase ID token. UID được lấy từ token, không từ body. Luồng AI kiểm tra quyền sở hữu meeting, live hoặc extension session trên máy chủ.
 - `server_ai_keys/<uid>` và `server_ai_usage/<uid>` là collection cấp gốc chỉ Admin SDK truy cập. Rules production đã kiểm tra chỉ cho phép các collection được nêu rõ, không có wildcard cấp quyền cho hai collection này. Không chuyển chúng vào nhánh `users` có quyền client ghi.
 - Key mã hóa AES-256-GCM, IV ngẫu nhiên 12 byte; UID làm authenticated additional data để không thể chuyển ciphertext giữa tài khoản. GET thiết lập key trả trạng thái và suffix bốn ký tự, cùng metadata hạn mức cũ để hỗ trợ bản web trước.

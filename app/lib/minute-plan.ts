@@ -7,7 +7,16 @@ export const MINUTE_ORDER_REFERENCE = /^EZN[A-F0-9]{12}$/;
 export const MOMO_TRANSACTION_ID = /^[A-Z0-9_-]{5,64}$/;
 export const MINUTE_APPROVAL_BATCH_SIZE = 5;
 
-export type MinuteOrder = { reference: string; createdAt: number; paidAt?: number; reportedAt?: number; reportedTransactionId?: string };
+export type MinuteOrder = {
+  reference: string;
+  createdAt: number;
+  paidAt?: number;
+  reportedAt?: number;
+  reportedTransactionId?: string;
+  provider?: "momo-merchant";
+  failedAt?: number;
+  checkoutUrl?: string;
+};
 
 export type AdminMinuteOrder = {
   uid: string;

@@ -9,7 +9,10 @@ import Button from "./ui/Button";
 import Card from "./ui/Card";
 import Modal from "./ui/Modal";
 
-type Account = { balance: MinuteBalance; order: MinuteOrder | null; recipient: { phone: string; name: string } | null };
+type Account = {
+  balance: MinuteBalance; order: MinuteOrder | null; recipient: { phone: string; name: string } | null;
+  merchantCheckout?: boolean; sandboxCheckout?: boolean;
+};
 const formatMinutes = (ms: number) => (Math.floor(ms / 6000) / 10).toLocaleString("vi-VN");
 
 export default function MinuteBalanceCard() {
@@ -22,9 +25,12 @@ export default function MinuteBalanceCard() {
   const [qr, setQr] = useState<{ uid: string; reference: string; image: string | null; prefilled: boolean }>();
   const [qrExpanded, setQrExpanded] = useState(false);
   const [report, setReport] = useState<{ reference: string; id: string }>();
+  const [sandboxOrder, setSandboxOrder] = useState<MinuteOrder | null>();
   const account = state?.uid === uid ? state?.account : undefined;
-  const pending = account?.order && !account.order.paidAt ? account.order : null;
-  const reference = pending?.reference;
+  const pending = account?.order && !account.order.paidAt && !account.order.failedAt ? account.order : null;
+  const merchantPending = pending?.provider === "momo-merchant" ? pending : null;
+  const merchantPendingReference = merchantPending?.reference;
+  const reference = merchantPending ? undefined : pending?.reference;
   const qrImage = qr && qr.uid === uid && qr.reference === reference ? qr.image : null;
   const prefilled = !!qrImage && qr?.prefilled;
   const transactionId = report?.reference === reference ? report?.id ?? "" : pending?.reportedTransactionId ?? "";
@@ -47,15 +53,52 @@ export default function MinuteBalanceCard() {
     return () => { ignore = true; };
   }, [uid, reference]);
 
+  useEffect(() => {
+    if (!uid || !merchantPendingReference || new URLSearchParams(window.location.search).get("momo") !== "return") return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let attempts = 0;
+    const check = async () => {
+      attempts++;
+      try {
+        const data = await minuteRequest<Account>("/api/minutes");
+        if (!active) return;
+        setState(current => current?.uid === uid && current.account.order?.reference === merchantPendingReference
+          ? { uid, account: data } : current);
+        if (data.order?.reference !== merchantPendingReference || data.order.paidAt || data.order.failedAt) return;
+      } catch { /* The manual status check stays available. */ }
+      if (active && attempts < 5) timer = setTimeout(check, 2500);
+    };
+    timer = setTimeout(check, 1200);
+    return () => { active = false; clearTimeout(timer); };
+  }, [uid, merchantPendingReference]);
+
   async function request(purchase = false) {
     if (!uid || busy) return;
     setBusy(true);
     setError("");
     try {
       if (purchase) await minuteRequest("/api/minutes", { method: "POST" });
+      else if (merchantPending && account?.merchantCheckout) {
+        await minuteRequest("/api/payments/momo/checkout", { method: "PATCH" });
+      }
       setState({ uid, account: await minuteRequest<Account>("/api/minutes") });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không thể tạo yêu cầu thanh toán.");
+    } finally { setBusy(false); }
+  }
+
+  async function testCheckout(refresh: boolean) {
+    if (!uid || busy || !account?.sandboxCheckout) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { order } = await minuteRequest<{ order: MinuteOrder | null }>("/api/payments/momo/checkout", {
+        method: refresh ? "PATCH" : "POST",
+      });
+      setSandboxOrder(order);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thử được thanh toán MoMo.");
     } finally { setBusy(false); }
   }
 
@@ -97,7 +140,15 @@ export default function MinuteBalanceCard() {
       <p className="text-sm text-slate-600">Live Insight, tóm tắt lại, chia sẻ và tải xuống áp dụng cả cho cuộc họp cũ. {balance?.canUsePremium ? "Tài khoản của bạn đang dùng được các tính năng này." : PREMIUM_REQUIRED}</p>
       {!balance?.unlimited && account && <div className="space-y-3 border-t border-slate-200 pt-4">
         <h3 className="font-semibold text-slate-900">Mua {MINUTE_PACK.minutes} phút với giá {MINUTE_PACK.priceVnd.toLocaleString("vi-VN")}đ qua MoMo</h3>
-        {account.recipient ? pending ? <>
+        {merchantPending ? <div className="space-y-2 text-sm text-slate-700">
+          <p>Đơn <strong className="font-mono">{merchantPending.reference}</strong> đang chờ MoMo xác nhận.</p>
+          <div className="flex flex-wrap items-center gap-3">
+            {merchantPending.checkoutUrl
+              ? <a className="font-semibold text-primary-700 underline" href={merchantPending.checkoutUrl}>Mở trang thanh toán MoMo</a>
+              : account.merchantCheckout && <Button size="sm" onClick={() => void request(true)} disabled={busy}>Mở lại thanh toán</Button>}
+            {account.merchantCheckout && <Button size="sm" variant="outline" onClick={() => void request()} disabled={busy}>Kiểm tra thanh toán</Button>}
+          </div>
+        </div> : account.recipient || account.merchantCheckout ? pending && account.recipient ? <>
           {qrImage && <div className="flex flex-col items-center gap-4 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-start">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={qrImage} alt={`Mã QR nhận tiền MoMo của ${account.recipient.name}`}
@@ -144,9 +195,20 @@ export default function MinuteBalanceCard() {
             </div>
             {!!pending.reportedAt && <p role="status" className="text-sm text-emerald-700">Đã báo chuyển tiền, đang chờ quản trị viên đối soát.</p>}
           </form>
-        </> : <Button onClick={() => { setCopied(false); void request(true); }} disabled={busy}>Tạo yêu cầu thanh toán MoMo</Button>
+        </> : <Button onClick={() => { setCopied(false); void request(true); }} disabled={busy}>{account.merchantCheckout ? "Tạo đơn thanh toán MoMo" : "Tạo yêu cầu thanh toán MoMo"}</Button>
         : <p className="text-sm text-slate-600">Thanh toán MoMo đang được thiết lập.</p>}
+        {account.order?.failedAt && !account.order.paidAt && <p role="status" className="text-sm text-slate-600">Đơn trước đã kết thúc. Anh có thể tạo đơn mới.</p>}
         {account.order?.paidAt && <p role="status" className="text-sm text-emerald-700">Giao dịch {account.order.reference} đã được xác nhận.</p>}
+      </div>}
+      {account?.sandboxCheckout && <div className="space-y-2 border-t border-slate-200 pt-4 text-sm">
+        <h3 className="font-semibold">Kiểm thử cổng MoMo</h3>
+        <p>Giao dịch trong MoMo Test chỉ ghi nhận kết quả thử nghiệm.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" onClick={() => void testCheckout(false)} disabled={busy}>Tạo đơn thử</Button>
+          <Button size="sm" variant="outline" onClick={() => void testCheckout(true)} disabled={busy}>Kiểm tra đơn thử</Button>
+          {sandboxOrder?.checkoutUrl && !sandboxOrder.paidAt && !sandboxOrder.failedAt && <a className="font-semibold text-primary-700 underline" href={sandboxOrder.checkoutUrl}>Mở MoMo Test</a>}
+        </div>
+        {sandboxOrder && <p role="status">{sandboxOrder.reference} · {sandboxOrder.paidAt ? "Đã nhận xác nhận thử nghiệm" : sandboxOrder.failedAt ? "Giao dịch thử đã kết thúc" : "Đang chờ kết quả thử"}</p>}
       </div>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     </section>

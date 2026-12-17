@@ -51,7 +51,7 @@ export async function listAdminAccounts(cursor?: string, email?: string, referen
         hasPersonalKey: keys[i].exists && keys[i].data()?.removed !== true,
         minutes: accountMinuteBalance(user.uid, minutes[i].data(), policy?.unlimited === true),
         historicalRecordingMs: Number.isSafeInteger(historicalMs) && historicalMs >= 0 ? historicalMs : 0,
-        pendingReference: order?.paidAt ? null : order?.reference ?? null,
+        pendingReference: order?.paidAt || order?.provider ? null : order?.reference ?? null,
         ...quota, finiteLimit: effectiveAiQuota(user.uid, policies[i].data()).limit };
     }),
     nextCursor: result.pageToken || null,
