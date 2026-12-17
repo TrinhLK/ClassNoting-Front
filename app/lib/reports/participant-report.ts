@@ -74,6 +74,7 @@ export interface ParticipantSummary {
   firstSeen?: number;
   lastSeen?: number;
   commentCount: number;
+  comments?: Pick<ChatMessage, "text" | "timestamp">[];
   speakingSeconds: number | null;
 }
 
@@ -85,6 +86,7 @@ export function summarizeParticipants(meeting: Meeting): ParticipantSummary[] {
     firstSeen: intervals[0]?.start,
     lastSeen: intervals.at(-1)?.lastSeen,
     commentCount: messages.length,
+    ...(messages.length > 0 ? { comments: messages.map(({ text, timestamp }) => ({ text, timestamp })) } : {}),
     speakingSeconds: speech.length ? speakingSeconds : null,
   }));
 }

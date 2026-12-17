@@ -398,7 +398,7 @@ export default function MeetingDetailState({
             {showAttendancePanel ? (
               sharedPlayback && sharedPlayback.attendance?.status !== "ready"
                 ? <SharedSectionStatus label="danh sách người tham gia" error={sharedPlayback.attendance?.status === "error"} onRetry={sharedPlayback.loadAttendance} />
-                : <AttendancePanel rows={attendance} totalComments={sharedPlayback?.attendance?.data?.totalComments ?? chatMessages.filter(message => message.text.trim()).length} />
+                : <AttendancePanel key={meeting.id} rows={attendance} startedAt={meeting.createdAt} totalComments={sharedPlayback?.attendance?.data?.totalComments ?? chatMessages.filter(message => message.text.trim()).length} />
             ) : showChatPanel ? (
               sharedPlayback && sharedPlayback.chat?.status !== "ready"
                 ? <SharedSectionStatus label="bình luận" error={sharedPlayback.chat?.status === "error"} onRetry={sharedPlayback.loadChat} />

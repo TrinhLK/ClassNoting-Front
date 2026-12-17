@@ -51,7 +51,7 @@ describe("public share", () => {
     const body = await response.json();
     expect(readAttendance).toHaveBeenCalledWith("m1", "token");
     expect(body.sharedAttendance).toEqual([
-      { name: "Lan", observedSeconds: 10, firstSeen: 0, lastSeen: 10000, commentCount: 1, speakingSeconds: 10 },
+      { name: "Lan", observedSeconds: 10, firstSeen: 0, lastSeen: 10000, commentCount: 1, comments: [{ text: "Có mặt", timestamp: 1 }], speakingSeconds: 10 },
       { name: "Minh", observedSeconds: 10, firstSeen: 0, lastSeen: 10000, commentCount: 0, speakingSeconds: null },
     ]);
     expect(body.chatMessages).toHaveLength(1);

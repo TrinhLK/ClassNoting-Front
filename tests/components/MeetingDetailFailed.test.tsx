@@ -112,15 +112,35 @@ it("shows the saved chat and the 42-person roster on both sets of tabs", async (
 
 it("shows the shared participant report in read-only mode", async () => {
   const user = userEvent.setup();
-  render(<MeetingDetailState meeting={mockMeeting()} {...baseProps} isReadOnly sharedAttendance={[
-    { name: "Lan", observedSeconds: 500, firstSeen: 0, lastSeen: 500000, commentCount: 2, speakingSeconds: 90 },
+  const createdAt = 1700000000000;
+  render(<MeetingDetailState meeting={mockMeeting({ createdAt })} {...baseProps} isReadOnly sharedAttendance={[
+    { name: "Lan", observedSeconds: 500, firstSeen: 0, lastSeen: 500000, commentCount: 2, speakingSeconds: 90, comments: [
+      { text: "Câu hỏi thứ hai", timestamp: createdAt + 125000 },
+      { text: "Câu hỏi đầu tiên", timestamp: createdAt + 75000 },
+    ] },
     { name: "Minh", observedSeconds: 240, firstSeen: 0, lastSeen: 240000, commentCount: 0, speakingSeconds: null },
   ]} />);
   await user.click(screen.getAllByRole("button", { name: "Người tham gia (2)" })[0]);
   expect(screen.getByRole("rowheader", { name: "Lan" })).toBeInTheDocument();
   expect(screen.getByRole("cell", { name: "00:01:30" })).toBeInTheDocument();
-  expect(screen.getByRole("cell", { name: "2" })).toBeInTheDocument();
   expect(screen.getByRole("cell", { name: "Chưa xác định" })).toBeInTheDocument();
+  const count = screen.getByRole("button", { name: "2 bình luận của Lan" });
+  await user.click(count);
+  expect(screen.getAllByRole("listitem").map(item => item.textContent)).toEqual([
+    "Phút 01:15Câu hỏi đầu tiên",
+    "Phút 02:05Câu hỏi thứ hai",
+  ]);
+
+  const names = () => screen.getAllByRole("rowheader").map(row => row.textContent);
+  const comments = screen.getByRole("button", { name: "Bình luận", exact: true });
+  await user.click(comments);
+  expect(names()).toEqual(["Minh", "Lan"]);
+  expect(screen.getByRole("columnheader", { name: "Bình luận" })).toHaveAttribute("aria-sort", "ascending");
+  expect(count).toHaveAttribute("aria-expanded", "true");
+  await user.click(comments);
+  expect(names()).toEqual(["Lan", "Minh"]);
+  await user.click(count);
+  expect(screen.queryByText("Câu hỏi đầu tiên")).not.toBeInTheDocument();
 });
 
 describe("MeetingDetailState failed banner + restore", () => {
