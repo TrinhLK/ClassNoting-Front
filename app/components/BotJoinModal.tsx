@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useRef } from 'react';
+import Link from "next/link";
 import { AlertCircle, Bot, Link as LinkIcon, CheckCircle, Video, Users, MessageSquare, LogOut, Tag } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useGlobalUI } from '../context/GlobalUIProvider';
@@ -38,6 +39,7 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
     const [title, setTitle] = useState("");
     const [loading, setLoading] = useState(false);
     const [leaving, setLeaving] = useState(false);
+    const [showPersonalBot, setShowPersonalBot] = useState(false);
     const [stopAcknowledged, setStopAcknowledged] = useState<"cancel" | "export" | null>(null);
     const [botId, setBotId] = useState<string | null>(null);
     const [status, setStatus] = useState<BotStatus>("idle");
@@ -63,6 +65,23 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
         () => buildBotName(user?.displayName, user?.email),
         [user]
     );
+
+    useEffect(() => {
+        setShowPersonalBot(false);
+        if (!isOpen || !user) return;
+        const controller = new AbortController();
+        void user.getIdToken().then(async token => {
+            const res = await fetch("/api/personal-bots", {
+                headers: { Authorization: `Bearer ${token}` },
+                signal: controller.signal,
+            });
+            if (res.ok) {
+                const result = await res.json();
+                if (!controller.signal.aborted) setShowPersonalBot(result.enabled === true);
+            }
+        }).catch(() => undefined);
+        return () => controller.abort();
+    }, [isOpen, user]);
 
     const reset = () => {
         setBotId(null);
@@ -516,6 +535,11 @@ export default function BotJoinModal({ isOpen, onClose, onUpdate }: { isOpen: bo
                 </div>
             ) : (
                 <div className="space-y-4">
+                    {showPersonalBot && (
+                        <Link href="/personal-bots" className="block rounded-lg border border-indigo-200 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50">
+                            Đặt lịch với bot cá nhân
+                        </Link>
+                    )}
                     <Input
                         label="Tiêu đề ghi chú"
                         placeholder={`Ghi chú họp ${new Date().toLocaleDateString("vi-VN")}`}
