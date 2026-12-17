@@ -65,6 +65,16 @@ describe("root administrator boundary", () => {
     expect(data.accounts.find((u: any) => u.uid === SYSTEM_ADMIN_UID)).toMatchObject({ unlimited: true, freeLimit: null });
     expect(state.db.projections).toContainEqual(["removed"]);
   });
+  it("fetches one page of 25 accounts and forwards the next cursor", async () => {
+    state.listUsers.mockResolvedValueOnce({ users: [state.users.get("normal")], pageToken: "second" });
+    state.listUsers.mockResolvedValueOnce({ users: [state.users.get("disabled")] });
+    const first = await (await GET(req())).json();
+    expect(first.nextCursor).toBe("second");
+    const second = await (await GET(req("root", "GET", undefined, "?cursor=second"))).json();
+    expect(second.accounts.map((account: { uid: string }) => account.uid)).toEqual(["disabled"]);
+    expect(second.nextCursor).toBeNull();
+    expect(state.listUsers.mock.calls).toEqual([[25, undefined], [25, "second"]]);
+  });
 });
 describe("quota grants and audit", () => {
   it("adds grants atomically without changing existing usage and audits both changes", async () => {
