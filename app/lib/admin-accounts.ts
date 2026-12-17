@@ -6,12 +6,18 @@ import { accountMinuteBalance } from "./minute-account";
 
 export const ADMIN_ACCOUNTS_PAGE_SIZE = 25;
 
-export async function listAdminAccounts(cursor?: string, email?: string) {
+export async function listAdminAccounts(cursor?: string, email?: string, reference?: string) {
   const auth = getAdminAuth();
-  const result = email
+  const db = getAdminDb();
+  const ordersByReference = reference
+    ? await db.collection("server_minute_orders").where("reference", "==", reference).limit(2).get() : undefined;
+  if (ordersByReference && ordersByReference.docs.length > 1) throw new Error("Duplicate payment reference");
+  const targetUid = ordersByReference?.docs[0]?.id;
+  const result = reference
+    ? { users: targetUid ? [await auth.getUser(targetUid)] : [], pageToken: undefined }
+    : email
     ? { users: [await auth.getUserByEmail(email)], pageToken: undefined }
     : await auth.listUsers(ADMIN_ACCOUNTS_PAGE_SIZE, cursor);
-  const db = getAdminDb();
   const refs = result.users.map(user => ({
     usage: db.collection("server_ai_usage").doc(user.uid), policy: db.collection("server_ai_policies").doc(user.uid),
     minutes: db.collection("server_minute_accounts").doc(user.uid), order: db.collection("server_minute_orders").doc(user.uid),

@@ -7,6 +7,7 @@ import { FREE_RECORDING_MINUTES, LOW_BALANCE_MS, MINUTE_PACK, PREMIUM_REQUIRED }
 import type { MinuteBalance } from "../lib/minute-plan";
 import Button from "./ui/Button";
 import Card from "./ui/Card";
+import Modal from "./ui/Modal";
 
 type Order = { reference: string; paidAt?: number };
 type Account = { balance: MinuteBalance; order: Order | null; recipient: { phone: string; name: string } | null };
@@ -19,11 +20,13 @@ export default function MinuteBalanceCard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-  const [qr, setQr] = useState<{ uid: string; reference: string; image: string | null }>();
+  const [qr, setQr] = useState<{ uid: string; reference: string; image: string | null; prefilled: boolean }>();
+  const [qrExpanded, setQrExpanded] = useState(false);
   const account = state?.uid === uid ? state?.account : undefined;
   const pending = account?.order && !account.order.paidAt ? account.order : null;
   const reference = pending?.reference;
   const qrImage = qr && qr.uid === uid && qr.reference === reference ? qr.image : null;
+  const prefilled = !!qrImage && qr?.prefilled;
 
   useEffect(() => {
     if (!uid) return;
@@ -37,8 +40,8 @@ export default function MinuteBalanceCard() {
   useEffect(() => {
     if (!uid || !reference) return;
     let ignore = false;
-    minuteRequest<{ qrImage: string | null }>("/api/minutes/momo-qr").then(({ qrImage }) => {
-      if (!ignore) setQr({ uid, reference, image: qrImage });
+    minuteRequest<{ qrImage: string | null; prefilled: boolean }>("/api/minutes/momo-qr").then(({ qrImage, prefilled }) => {
+      if (!ignore) setQr({ uid, reference, image: qrImage, prefilled });
     }).catch(() => { /* Manual transfer details remain available. */ });
     return () => { ignore = true; };
   }, [uid, reference]);
@@ -81,12 +84,21 @@ export default function MinuteBalanceCard() {
           {qrImage && <div className="flex flex-col items-center gap-4 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-start">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={qrImage} alt={`Mã QR nhận tiền MoMo của ${account.recipient.name}`}
-              width={208} height={208} className="h-auto w-52 max-w-full" />
+              width={288} height={288} className="h-auto w-72 max-w-full" onError={() => setQr(undefined)} />
             <div className="space-y-2 text-sm text-slate-700">
-              <p className="font-semibold">Quét mã trong ứng dụng MoMo</p>
+              <p className="font-semibold">{prefilled ? "Quét mã bằng ứng dụng hỗ trợ VietQR" : "Quét mã trong ứng dụng MoMo"}</p>
               <p>Kiểm tra người nhận <strong>{account.recipient.name}</strong> và số tiền <strong>{MINUTE_PACK.priceVnd.toLocaleString("vi-VN")}đ</strong>.</p>
-              <a href={qrImage} download="Ma-nhan-tien-MoMo" className="inline-block font-semibold text-primary-700 underline">Tải ảnh mã QR</a>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button size="sm" variant="outline" onClick={() => setQrExpanded(true)}>Phóng to mã QR</Button>
+                <a href={qrImage} download={qrImage.startsWith("data:image/jpeg") ? "Ma-nhan-tien-MoMo.jpg" : "Ma-nhan-tien-MoMo.png"}
+                  className="inline-block font-semibold text-primary-700 underline">Tải ảnh mã QR</a>
+              </div>
             </div>
+            <Modal isOpen={qrExpanded} onClose={() => setQrExpanded(false)} title="Mã QR nhận tiền MoMo" size="lg">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={qrImage} alt={`Mã QR nhận tiền MoMo của ${account.recipient.name}`}
+                className="mx-auto block max-h-[68dvh] w-full object-contain" />
+            </Modal>
           </div>}
           <dl className="grid gap-1 text-sm text-slate-700">
             {!qrImage && <>
@@ -98,8 +110,10 @@ export default function MinuteBalanceCard() {
           <Button size="sm" variant="outline" onClick={async () => {
             try { await navigator.clipboard.writeText(pending.reference); setCopied(true); }
             catch { setError("Không sao chép được mã. Bạn có thể chọn và sao chép trực tiếp."); }
-          }}>{copied ? "Đã sao chép" : "Sao chép nội dung"}</Button>
-          <p className="text-sm text-slate-600">{qrImage ? "Dán mã đối soát vào lời nhắn trong MoMo." : "Chuyển đúng số tiền và nội dung trên ứng dụng MoMo."} Phút sẽ được cộng sau khi quản trị viên đối chiếu.</p>
+          }}>{copied ? "Đã sao chép" : "Sao chép mã đối soát"}</Button>
+          <p className="text-sm text-slate-600">{prefilled
+            ? "QR đã có số tiền và mã đối soát. Nếu ứng dụng bỏ trống nội dung, hãy dán mã ở trên."
+            : "Dán mã đối soát vào lời nhắn trong MoMo và kiểm tra số tiền."} Phút sẽ được cộng sau khi quản trị viên đối chiếu.</p>
         </> : <Button onClick={() => { setCopied(false); void request(true); }} disabled={busy}>Tạo yêu cầu thanh toán MoMo</Button>
         : <p className="text-sm text-slate-600">Thanh toán MoMo đang được thiết lập.</p>}
         {account.order?.paidAt && <p role="status" className="text-sm text-emerald-700">Giao dịch {account.order.reference} đã được xác nhận.</p>}

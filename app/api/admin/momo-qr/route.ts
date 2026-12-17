@@ -27,7 +27,7 @@ export async function PUT(req: Request) {
   if (!recipient) return NextResponse.json({ error: "Chưa cấu hình ví nhận tiền MoMo." }, { status: 409, headers });
   try {
     if (!await saveMomoPaymentQr(req, recipient.phone, admin.uid)) {
-      return NextResponse.json({ error: "Chọn ảnh QR MoMo dạng PNG hoặc JPG tối đa 512 KB." }, { status: 400, headers });
+      return NextResponse.json({ error: "Không đọc được VietQR nhận tiền. Hãy dùng ảnh PNG hoặc JPG gốc từ MoMo, tối đa 512 KB." }, { status: 400, headers });
     }
     return NextResponse.json({ ok: true }, { headers });
   } catch {

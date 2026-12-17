@@ -11,7 +11,7 @@ Trang `/settings#minutes` hiển thị số dư và yêu cầu thanh toán. Tran
 ## MoMo và cấp phút
 
 - Cấu hình máy chủ dùng `MOMO_PAYMENT_PHONE` và `MOMO_PAYMENT_NAME`. Gói 600 phút có giá 60.000đ.
-- Trong `/admin`, mở **Mã QR nhận tiền MoMo** để lưu ảnh PNG hoặc JPG tải từ ví MoMo đã cấu hình. Trang mua phút hiển thị ảnh cho tài khoản đang có yêu cầu chờ. Người mua quét để chọn ví nhận rồi sao chép mã đối soát riêng vào lời nhắn. Kiểm tra trước khi lưu rằng mã QR mở đúng ví nhận tiền.
+- Trong `/admin`, mở **Mã QR nhận tiền MoMo** để lưu ảnh VietQR PNG hoặc JPG tải từ ví đã cấu hình. Trang mua phút tạo QR theo đơn từ thông tin nhận trong ảnh gốc, kèm 60.000đ và mã EZN riêng. Kiểm tra màn hình chuyển khoản trong ứng dụng thanh toán trước khi xác nhận. Nếu ứng dụng bỏ trống nội dung, người mua có thể sao chép mã đối soát.
 - Tài khoản tạo mã yêu cầu trong Thiết lập tài khoản, chuyển đúng số tiền và mã nội dung trong MoMo. Mỗi tài khoản có tối đa một yêu cầu chưa đối soát.
 - Quản trị viên tìm tài khoản ở `/admin`, đối chiếu số tiền và nội dung trong lịch sử MoMo, nhập mã giao dịch và xác nhận. Mã giao dịch được chốt cùng việc cộng phút trong một transaction.
 - Trang quản trị hỗ trợ cấp gói 600 phút thủ công và bật/tắt không giới hạn. Khi tắt không giới hạn, tài khoản trở lại số dư hữu hạn. Các thao tác được ghi nhật ký.
@@ -36,6 +36,6 @@ Chính sách nhà cung cấp: https://ai.google.dev/gemini-api/terms. Chrome Sto
 - Tài khoản được chỉ định: `trinhlk.vnu@gmail.com`, UID `3DiIdasz33YD30R69VFjPJdb9S83`. Tab `/admin` chỉ hiện khi UID + email + emailVerified khớp. Server kiểm tra ID token với `checkRevoked=true`, đối chiếu bản ghi Firebase Auth hiện tại, email đã xác thực, provider Google và trạng thái không bị vô hiệu hóa. Không đọc quyền quản trị từ Firestore client, body hoặc email header.
 - Tài khoản quản trị có phút không giới hạn mặc định. Key riêng vẫn được ưu tiên theo lựa chọn của người dùng.
 - API `/api/admin/accounts` hỗ trợ phân trang Firebase Auth và tìm theo email chính xác. Metadata gồm tình trạng tài khoản, mốc hoạt động, số dư phút và yêu cầu mua đang chờ. Dữ liệu key trả về chỉ cho biết đã gắn key.
-- Danh sách quản trị tải tối đa 25 tài khoản mỗi trang. Tìm theo tên và bộ lọc trạng thái áp dụng cho trang hiện tại. Tìm theo email đầy đủ tra cứu toàn hệ thống.
+- Danh sách quản trị tải tối đa 25 tài khoản mỗi trang. Tìm theo tên và bộ lọc trạng thái áp dụng cho trang hiện tại. Tra cứu email đầy đủ hoặc mã EZN chính xác trên toàn hệ thống.
 - `server_admin_audit/<id>` và `server_account_activity/<uid>` do máy chủ ghi. Hoạt động 7 ngày dựa trên mốc truy cập, đăng nhập và sử dụng gần nhất.
 - Khi xóa tài khoản theo quy trình quyền riêng tư, cần dọn dữ liệu phút, đơn MoMo và nhật ký theo quy định lưu trữ đối soát. Dữ liệu lượt AI cũ còn có thể có subcollection receipts cần xử lý riêng.

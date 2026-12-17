@@ -75,6 +75,12 @@ describe("root administrator boundary", () => {
     expect(second.nextCursor).toBeNull();
     expect(state.listUsers.mock.calls).toEqual([[25, undefined], [25, "second"]]);
   });
+  it("finds the account attached to the exact payment reference without listing users", async () => {
+    state.store.set("server_minute_orders/normal", { reference: "EZN000000000001" });
+    const found = await (await GET(req("root", "GET", undefined, "?reference=ezn000000000001"))).json();
+    expect(found.accounts.map((account: { uid: string }) => account.uid)).toEqual(["normal"]);
+    expect(state.listUsers).not.toHaveBeenCalled();
+  });
 });
 describe("quota grants and audit", () => {
   it("adds grants atomically without changing existing usage and audits both changes", async () => {

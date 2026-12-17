@@ -10,10 +10,12 @@ export async function GET(req: Request) {
   const params = new URL(req.url).searchParams;
   const cursor = params.get("cursor") || undefined;
   const email = params.get("email")?.trim().toLowerCase() || undefined;
-  if ((cursor && cursor.length > 4096) || (email && (email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))) {
+  const reference = params.get("reference")?.trim().toUpperCase() || undefined;
+  if ((cursor && cursor.length > 4096) || (email && (email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))
+    || (reference && (email || !/^EZN[A-F0-9]{12}$/.test(reference)))) {
     return NextResponse.json({ error: "Bộ lọc không hợp lệ." }, { status: 400 });
   }
-  try { return NextResponse.json(await listAdminAccounts(cursor, email), { headers: { "Cache-Control": "no-store" } }); }
+  try { return NextResponse.json(await listAdminAccounts(cursor, email, reference), { headers: { "Cache-Control": "no-store" } }); }
   catch (error: any) {
     if (error.code === "auth/user-not-found") return NextResponse.json({ accounts: [], nextCursor: null, generatedAt: Date.now() }, { headers: { "Cache-Control": "no-store" } });
     return NextResponse.json({ error: "Không tải được danh sách tài khoản." }, { status: 503 });

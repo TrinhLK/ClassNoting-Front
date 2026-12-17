@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { verifyExtensionAuth } from "@/app/lib/extension-auth";
 import { getMinuteOrder, momoRecipient } from "@/app/lib/minute-account";
-import { getMomoPaymentQr } from "@/app/lib/momo-payment-qr";
+import { getMomoOrderQr } from "@/app/lib/momo-payment-qr";
 
 export async function GET(req: Request) {
   const auth = await verifyExtensionAuth(req);
@@ -10,8 +10,9 @@ export async function GET(req: Request) {
   try {
     const recipient = momoRecipient();
     const order = recipient && await getMinuteOrder(auth.uid);
-    const qrImage = recipient && order && !order.paidAt ? await getMomoPaymentQr(recipient.phone) : null;
-    return NextResponse.json({ qrImage }, { headers });
+    const qr = recipient && order && !order.paidAt
+      ? await getMomoOrderQr(recipient.phone, order.reference) : { qrImage: null, prefilled: false };
+    return NextResponse.json(qr, { headers });
   } catch {
     return NextResponse.json({ error: "Không tải được mã QR MoMo." }, { status: 503, headers });
   }
