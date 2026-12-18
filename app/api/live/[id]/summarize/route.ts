@@ -16,15 +16,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     if (!snap.exists) return NextResponse.json({ error: "Phiên live không tồn tại." }, { status: 404 });
     const session = snap.data() as LiveSession;
     if (session.hostId !== auth.uid) return NextResponse.json({ error: "Chỉ chủ sở hữu mới được tóm tắt lại." }, { status: 403 });
-    const text = (session.segments || []).map(s => `[${s.start}s] ${s.speakerId || "Chưa xác định"}: ${s.text || ""}`).join("\n");
     if (!(session.segments || []).some(s => s.text?.trim())) return NextResponse.json({ error: "Chưa có nội dung để tóm tắt." }, { status: 400 });
     const options = await req.json().catch(() => null);
     const response = await generateSummary(new Request(req.url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: req.headers.get("Authorization") || "", "x-forwarded-for": req.headers.get("x-forwarded-for") || "unknown" },
-      body: JSON.stringify({ mode: "full", text, aiMeeting: { kind: "live", id }, sessionId: meetingAiSessionId("summary", id), createdAt: session.startedAt,
-        timeZone: options?.timeZone,
-        duration: Math.max(0, ...session.segments.map(s => s.end || 0)) }),
+      body: JSON.stringify({ mode: "full", aiMeeting: { kind: "live", id },
+        sessionId: meetingAiSessionId("summary", id), timeZone: options?.timeZone }),
     }));
     const result = await response.json();
     if (!response.ok) return NextResponse.json({ error: result.error || "Không thể tóm tắt.", code: result.code, settingsUrl: result.settingsUrl }, { status: response.status });

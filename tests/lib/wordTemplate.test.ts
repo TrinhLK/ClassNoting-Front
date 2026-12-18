@@ -5,7 +5,7 @@ import {validWordSlots,validateWordEdits,wordFillPrompt} from "@/app/lib/docx/wo
 const wrap=(body:string)=>`<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1418"/></w:sectPr></w:body></w:document>`;
 const paragraph='<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman"/><w:sz w:val="28"/></w:rPr><w:t>Học viên </w:t></w:r><w:r><w:rPr><w:b/><w:i/></w:rPr><w:t>Nguyễn </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>Văn An</w:t></w:r><w:r><w:t>, đã trình bày.</w:t></w:r></w:p>';
 async function word(body=paragraph) {
- const z=new JSZip();z.file('word/document.xml',wrap(body));z.file('word/styles.xml','source styles');z.file('word/numbering.xml','source lists');z.file('word/header1.xml','source header');z.file('word/media/a.png',new Uint8Array([1,2,3]));z.file('[Content_Types].xml','source types');
+ const z=new JSZip();z.file('word/document.xml',wrap(body));z.file('word/styles.xml','source styles');z.file('word/numbering.xml','source lists');z.file('word/header1.xml','source header');z.file('word/media/a.png',new Uint8Array([1,2,3]));z.file('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
  return new Blob([await z.generateAsync({type:'arraybuffer'})]);
 }
 it('patches a name split across styled runs without reconstructing other package parts or formatting',async()=>{
@@ -69,4 +69,12 @@ it('never consumes the only paragraph of another table cell',async()=>{
  const z=await JSZip.loadAsync(await output.arrayBuffer());
  const xml=await z.file('word/document.xml')!.async('string');
  expect(xml.match(/<w:p>/g)).toHaveLength(2);
+});
+
+it("rejects a Word package with an external relationship before exposing editable text", async () => {
+ const zip = await JSZip.loadAsync(await (await word()).arrayBuffer());
+ zip.file("word/_rels/document.xml.rels",
+   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="image" TargetMode="External" Target="https://example.invalid/image"/></Relationships>');
+ const input = new Blob([await zip.generateAsync({type:"arraybuffer"})]);
+ await expect(wordTemplateSlots(input)).rejects.toThrow("nội dung ngoài");
 });

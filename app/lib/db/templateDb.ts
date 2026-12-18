@@ -15,8 +15,8 @@ export const getCustomTemplates = async (userId: string): Promise<MeetingTemplat
     const q = query(getTemplateCollection(userId), orderBy("name"));
     const snapshot = await getDocs(q);
     return snapshot.docs.map(doc => ({
-      id: doc.id,
       ...doc.data(),
+      id: doc.id,
       isCustom: true,
       userId
     } as MeetingTemplate));
@@ -29,9 +29,7 @@ export const getCustomTemplates = async (userId: string): Promise<MeetingTemplat
 export const saveCustomTemplate = async (userId: string, template: Partial<MeetingTemplate>) => {
   if (!userId) return;
   try {
-    const templateRef = template.id
-      ? doc(db, "users", userId, "templates", template.id)
-      : doc(getTemplateCollection(userId));
+    const templateRef = doc(getTemplateCollection(userId));
     const dataToSave = {
       name: template.name,
       description: template.description || "",
@@ -41,7 +39,7 @@ export const saveCustomTemplate = async (userId: string, template: Partial<Meeti
       ...(template.sourceMode ? { sourceMode: template.sourceMode } : {}),
       updatedAt: Date.now()
     };
-    await setDoc(templateRef, dataToSave, { merge: true });
+    await setDoc(templateRef, dataToSave);
     return templateRef.id;
   } catch (error) {
     console.error("Lỗi lưu template:", error);

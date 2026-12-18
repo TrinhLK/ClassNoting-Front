@@ -136,100 +136,12 @@ describe("useMeetingDetail — share + summarize hook", () => {
       expect(result.current.showTemplateModal).toBe(false);
     });
 
-    it("build fullText đúng format [mm:ss] [name]: text, phân cách bằng \\n", () => {
-      const meeting = mockMeeting({
-        segments: [
-          mockSegment({ speakerId: "SPEAKER_00", start: 0, text: "Xin chào" }),
-          mockSegment({ speakerId: "SPEAKER_01", start: 75, text: "Tôi khỏe" }),
-        ],
-        speakers: [
-          mockSpeaker({ id: "SPEAKER_00", name: "An" }),
-          mockSpeaker({ id: "SPEAKER_01", name: "Bình" }),
-        ],
-      });
-
+    it("passes the selected template and leaves transcript retrieval to the server", () => {
+      const meeting = mockMeeting({ segments: [mockSegment({ text: "Meeting source" })] });
       const onSummarize = vi.fn();
       const { result } = renderHook(() => useMeetingDetail(meeting, onSummarize));
-
-      act(() => {
-        result.current.handleSummarizeRequest(template);
-      });
-
-      const [calledMeeting, fullText] = onSummarize.mock.calls[0];
-      expect(calledMeeting.id).toBe(meeting.id);
-      expect(fullText).toContain("[00:00] [An]: Xin chào");
-      expect(fullText).toContain("[01:15] [Bình]: Tôi khỏe");
-      expect(fullText).not.toContain("[segment:");
-    });
-
-    it("fullText phải chứa [mm:ss] ở đầu mỗi dòng — AI phụ thuộc vào đây để chèn timestamp", () => {
-      const meeting = mockMeeting({
-        segments: [
-          mockSegment({ start: 0, text: "A" }),
-          mockSegment({ start: 30, text: "B" }),
-          mockSegment({ start: 125, text: "C" }),
-        ],
-      });
-
-      const onSummarize = vi.fn();
-      const { result } = renderHook(() => useMeetingDetail(meeting, onSummarize));
-
-      act(() => {
-        result.current.handleSummarizeRequest(template);
-      });
-
-      const [, fullText] = onSummarize.mock.calls[0];
-      expect(fullText).toMatch(/^\[00:00\] /);
-      expect(fullText).toMatch(/\n\[00:30\] /);
-      expect(fullText).toMatch(/\n\[02:05\] /);
-    });
-
-    it("fallback 'Speaker XX' khi speaker không tìm thấy trong speakers", () => {
-      const meeting = mockMeeting({
-        segments: [mockSegment({ speakerId: "SPEAKER_05", start: 42, text: "Hello" })],
-        speakers: [],
-      });
-
-      const onSummarize = vi.fn();
-      const { result } = renderHook(() => useMeetingDetail(meeting, onSummarize));
-
-      act(() => {
-        result.current.handleSummarizeRequest(template);
-      });
-
-      const [, fullText] = onSummarize.mock.calls[0];
-      expect(fullText).toContain("[00:42] [Chưa xác định]: Hello");
-      expect(fullText).not.toContain("[segment:");
-    });
-
-    it("fallback 'Speaker {split_part}' khi speakerId không có format SPEAKER_XX", () => {
-      const meeting = mockMeeting({
-        segments: [mockSegment({ speakerId: "unknown_id", start: 0, text: "Hi" })],
-        speakers: [],
-      });
-
-      const onSummarize = vi.fn();
-      const { result } = renderHook(() => useMeetingDetail(meeting, onSummarize));
-
-      act(() => {
-        result.current.handleSummarizeRequest(template);
-      });
-
-      const [, fullText] = onSummarize.mock.calls[0];
-      expect(fullText).toContain("[00:00] [Chưa xác định]: Hi");
-      expect(fullText).not.toContain("[segment:");
-    });
-
-    it("truyền template.structure cho onSummarize", () => {
-      const meeting = mockMeeting();
-      const onSummarize = vi.fn();
-      const { result } = renderHook(() => useMeetingDetail(meeting, onSummarize));
-
-      act(() => {
-        result.current.handleSummarizeRequest(template);
-      });
-
-      expect(onSummarize.mock.calls[0][2]).toBe(template.structure);
+      act(() => { result.current.handleSummarizeRequest(template); });
+      expect(onSummarize).toHaveBeenCalledExactlyOnceWith(meeting, template);
     });
 
     it("đóng template modal và gọi onBack sau summarize", () => {

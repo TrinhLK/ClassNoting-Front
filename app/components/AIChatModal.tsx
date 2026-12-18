@@ -10,7 +10,6 @@ interface AIChatModalProps {
     isOpen: boolean;
     onClose: () => void;
     onClearContext: () => void;
-    contextText: string;
     contextCount: number;
     meetingIds: string[];
 }
@@ -20,7 +19,7 @@ interface Message {
     content: string;
 }
 
-export default function AIChatModal({ isOpen, onClose, onClearContext, contextText, contextCount, meetingIds }: AIChatModalProps) {
+export default function AIChatModal({ isOpen, onClose, onClearContext, contextCount, meetingIds }: AIChatModalProps) {
     const [messages, setMessages] = useState<Message[]>([]);
     const sessionIdRef = useRef<string | null>(null);
     const [inputValue, setInputValue] = useState("");
@@ -53,7 +52,6 @@ export default function AIChatModal({ isOpen, onClose, onClearContext, contextTe
 
         try {
             const data = await postGemini({
-                text: contextText,
                 question: userMsg.content,
                 mode: 'qa',
                 sessionId,
@@ -75,7 +73,8 @@ export default function AIChatModal({ isOpen, onClose, onClearContext, contextTe
 
     // Helper to transform [[id|text]] into markdown links
     const processCitations = (text: string) => {
-        return text.replace(/\[\[(.*?)\|(.*?)\]\]/g, (match, id, snippet) => {
+        return text.replace(/\[\[([\w-]+)\|([^\]\n]+)\]\]/g, (_match, id, snippet) => {
+            if (!meetingIds.includes(id)) return snippet;
             return `[${snippet}](/minutes/${id}?highlight=${encodeURIComponent(snippet)})`;
         });
     };
@@ -160,23 +159,14 @@ export default function AIChatModal({ isOpen, onClose, onClearContext, contextTe
                                                     p: ({ node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
                                                     ul: ({ node, ...props }) => <ul className="list-disc pl-4 mb-2" {...props} />,
                                                     strong: ({ node, ...props }) => <strong className="font-bold text-indigo-900" {...props} />,
-                                                    a: ({ node, href, children, ...props }) => (
-                                                        <a
-                                                            href={href}
-                                                            onClick={(e) => {
-                                                                e.preventDefault();
-                                                                if (href) {
-                                                                    // Open in NEW TAB to preserve chat state
-                                                                    window.open(href, '_blank');
-                                                                }
-                                                            }}
-                                                            className="inline-flex items-center gap-1 text-indigo-600 hover:text-indigo-800 font-medium bg-indigo-50 hover:bg-indigo-100 px-1.5 py-0.5 rounded transition-colors no-underline border border-indigo-200 mx-1 cursor-pointer select-none"
-                                                            title="Mở trong tab mới"
-                                                            {...props}
-                                                        >
-                                                            {children} <span className="text-[10px]">↗</span>
-                                                        </a>
-                                                    )
+                                                    img: () => null,
+                                                    a: ({ href, children }) => {
+                                                        const citation = /^\/minutes\/([\w-]+)\?highlight=[^#]*$/.exec(href ?? "");
+                                                        return citation && meetingIds.includes(citation[1]) ? (
+                                                            <a href={href} target="_blank" rel="noopener noreferrer"
+                                                                className="font-medium text-indigo-700 underline">{children}</a>
+                                                        ) : <span>{children}</span>;
+                                                    },
                                                 }}
                                             >
                                                 {processCitations(msg.content)}

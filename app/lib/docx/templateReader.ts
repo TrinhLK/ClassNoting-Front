@@ -1,8 +1,7 @@
-import JSZip from "jszip";
+import { MAX_TEMPLATE_FILE_BYTES, openSafeWordPackage } from "./word-package";
 import { MAX_TEMPLATE_CHARACTERS } from "../templates";
 
-export const MAX_TEMPLATE_FILE_BYTES = 5 * 1024 * 1024;
-const MAX_UNPACKED_BYTES = 20 * 1024 * 1024;
+export { MAX_TEMPLATE_FILE_BYTES };
 
 function inline(node: Node): string {
   if (node.nodeType === 3) return node.textContent || "";
@@ -54,16 +53,7 @@ export async function readWordTemplate(file: File): Promise<string> {
   let buffer: ArrayBuffer;
   try { buffer = await file.arrayBuffer(); } catch { throw new Error("Không đọc được file. Hãy chọn lại file Word."); }
   try {
-    const zip = await JSZip.loadAsync(buffer);
-    const entries = Object.values(zip.files);
-    if (entries.length > 2000) throw new Error("TEMPLATE_TOO_LARGE");
-    let unpacked = 0;
-    for (const entry of entries) {
-      // JSZip reads these sizes from the central directory before decompression.
-      unpacked += (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize || 0;
-      if (unpacked > MAX_UNPACKED_BYTES) throw new Error("TEMPLATE_TOO_LARGE");
-    }
-    if (!zip.file("word/document.xml")) throw new Error("INVALID_WORD_DOCUMENT");
+    await openSafeWordPackage(file);
     const mammoth = (await import("mammoth/mammoth.browser")).default;
     const result = await mammoth.convertToHtml({ arrayBuffer: buffer }, {
       externalFileAccess: false,
@@ -76,6 +66,7 @@ export async function readWordTemplate(file: File): Promise<string> {
     return markdown;
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
+    if (message === "UNSAFE_WORD_TEMPLATE") throw new Error("Mẫu Word chứa liên kết ngoài, trường tự động hoặc nội dung nhúng. Hãy lưu một bản Word đã loại các thành phần này.");
     if (message === "TEMPLATE_EMPTY") throw new Error("File không có văn bản đọc được. Hãy dùng mẫu có tiêu đề hoặc nội dung dạng chữ, thay vì ảnh scan.");
     if (message === "TEMPLATE_TOO_LARGE") throw new Error("Mẫu quá dài hoặc quá lớn sau khi giải nén. Hãy rút gọn còn tối đa 40.000 ký tự và bỏ hình ảnh không cần thiết.");
     throw new Error("Không đọc được tài liệu Word. File có thể bị lỗi hoặc được bảo vệ bằng mật khẩu; hãy lưu lại thành .docx rồi thử lại.");

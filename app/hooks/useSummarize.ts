@@ -1,7 +1,8 @@
 "use client";
 import { useCallback } from "react";
 import type { MeetingTemplate } from "../lib/templates";
-import { Meeting, updateMeetingProcess } from "../lib/db";
+import { summaryTemplateVersion } from "../lib/summary-template-spec";
+import { type Meeting, saveMeeting } from "../lib/db";
 import { MEETING_STATUS } from "../lib/constants";
 import { uploadAudioToFirebase, requestSummary } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
@@ -10,143 +11,61 @@ import { meetingAiSessionId } from "../lib/ai-session";
 import type { MinuteBalance } from "../lib/minute-plan";
 import { PREMIUM_REQUIRED } from "../lib/minute-plan";
 import { minuteRequest } from "../lib/minute-client";
-import { deleteFieldValue } from "../lib/utils/firestore";
 
-// Shared across hook instances/remounts in this tab while a report is in flight.
 const activeSummaries = new Set<string>();
 
 export function useSummarize(onRefresh?: () => void) {
   const { user } = useAuth();
   const { toast } = useGlobalUI();
 
-  return useCallback(async (
-    meeting: Meeting,
-    transcriptText: string,
-    templateStructure?: string,
-    wordTemplate?: MeetingTemplate
-  ) => {
-    const operationKey = `${user?.uid}:${meeting.id}`;
+  return useCallback(async (meeting: Meeting, template?: MeetingTemplate) => {
+    if (!user || meeting.userId !== user.uid) {
+      toast.error("Vui lòng đăng nhập đúng tài khoản sở hữu cuộc họp.");
+      return;
+    }
+    const operationKey = `${user.uid}:${meeting.id}`;
     if (activeSummaries.has(operationKey)) {
       toast.info("Đang tóm tắt cuộc họp này. Vui lòng đợi kết quả.");
       return;
     }
     activeSummaries.add(operationKey);
     try {
-    try {
       const { balance } = await minuteRequest<{ balance: MinuteBalance }>("/api/minutes");
       if (!balance.canUsePremium) {
         toast.error(PREMIUM_REQUIRED);
         return;
       }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Không kiểm tra được số dư phút.");
-      return;
-    }
-    const isDraft = meeting.status === MEETING_STATUS.DRAFT;
-    const meetingId = meeting.id;
-    const operationId = crypto.randomUUID();
-    const startedAt = Date.now();
-    const progress = (stage: import('../lib/summary-progress').SummaryStage) => ({
-      operationId, stage, startedAt, updatedAt: Date.now(), templateName: wordTemplate?.name || 'Họp Tổng Quát (Mặc định)',
-    });
-
-    if (isDraft) {
-      toast.info("Đang đồng bộ bản nháp lên Cloud trước khi tóm tắt...");
-      try {
+      const selection = template ? { id: template.id, custom: !!template.isCustom,
+        ...(template.isCustom ? { version: await summaryTemplateVersion(template) } : {}) } : undefined;
+      if (meeting.status === MEETING_STATUS.DRAFT) {
+        toast.info("Đang đồng bộ bản nháp lên Cloud trước khi tóm tắt...");
         const { getDraftFull } = await import("../lib/indexedDB");
-        const draftFull = await getDraftFull(meetingId);
-        if (draftFull) {
-          const file = new File(
-            [draftFull.audioBlob],
-            `${draftFull.meta.title}.webm`,
-            { type: "audio/webm" }
-          );
-          const url = await uploadAudioToFirebase(file, user?.uid || "");
-
-          const finalMeeting = {
-            ...draftFull.meta,
-            audioUrl: url,
-            recordingDraftId: meetingId,
-            status: MEETING_STATUS.SUMMARIZING,
-            summaryProgress: progress('preparing'),
-            jobId: undefined,
-          };
-          const { saveMeeting } = await import("../lib/db");
-          await saveMeeting(finalMeeting);
-        }
-      } catch (err) {
-        toast.error("Lỗi đồng bộ bản nháp: " + (err as Error).message);
-        return;
+        const draft = await getDraftFull(meeting.id);
+        if (!draft || draft.meta.userId !== user.uid) throw new Error("Không tìm thấy bản nháp trên thiết bị.");
+        // Avoid overwriting a report saved by a previous click or a second tab.
+        const { readSavedMeeting } = await import("../lib/db/dashboard-meetings");
+        const sync = async () => {
+          const saved = await readSavedMeeting(meeting.id).catch(error => {
+            if ((error as { code?: string }).code === "permission-denied") return undefined;
+            throw error;
+          });
+          if (saved) return;
+          const file = new File([draft.audioBlob], `${draft.meta.title}.webm`, { type: "audio/webm" });
+          const audioUrl = await uploadAudioToFirebase(file, user.uid);
+          await saveMeeting({ ...draft.meta, audioUrl, recordingDraftId: meeting.id, status: MEETING_STATUS.TRANSCRIBED });
+        };
+        if (navigator.locks) await navigator.locks.request(`summary-draft:${operationKey}`, sync);
+        else await sync();
       }
-    } else {
-      await updateMeetingProcess(meetingId, { status: MEETING_STATUS.SUMMARIZING, summaryProgress: progress('preparing') });
-    }
-
-    onRefresh?.();
-
-    try {
-      const summary = await requestSummary(
-        transcriptText,
-        meetingAiSessionId("summary", meetingId),
-        templateStructure,
-        meeting.objectives,
-        meeting.createdAt,
-        meeting.duration,
-        operationId
-      );
-
-      await updateMeetingProcess(meetingId, {
-        status: MEETING_STATUS.COMPLETED,
-        ...(isDraft ? { recordingSavedAt: Date.now() } : {}),
-        summaryProgress: progress('completed'),
-        summary: summary,
-        summaryWordTemplate: wordTemplate?.wordSource || deleteFieldValue(),
-        summaryDocx: deleteFieldValue(),
-        summaryNeedsReview: false,
-        errorMessage: deleteFieldValue<string>(),
-      });
-
-      toast.success(`Đã tóm tắt xong cuộc họp!`);
-    } catch (error: any) {
-      if (error.code === "AI_MEETING_BUSY" || error.status === 409) {
-        toast.info(error.message || "Cuộc họp đang được xử lý. Vui lòng đợi kết quả.");
-        return;
-      }
-      console.error("[summarize] failed:", {
-        meetingId,
-        status: error.status,
-        message: error.message,
-        name: error.name,
-        stack: error.stack,
-      });
-
-      await updateMeetingProcess(meetingId, {
-        status: !isDraft && meeting.summary?.trim() ? MEETING_STATUS.COMPLETED
-          : [402, 409].includes(error.status) && !isDraft ? meeting.status : MEETING_STATUS.FAILED,
-        errorMessage: error.message,
-        summaryProgress: progress('failed'),
-      });
-
-      let userMessage: string;
-      if (error.status === 429) {
-        userMessage = "Đang quá tải (429). Đợi 30 giây rồi thử lại.";
-      } else if (error.status === 400) {
-        userMessage = "Transcript trống hoặc không hợp lệ. Không thể tóm tắt.";
-      } else if (error.status === 503 || error.status === 502 || error.status === 504) {
-        userMessage = error.message || "Server AI tạm thời không khả dụng. Thử lại sau ít phút.";
-      } else if (error.name === "AbortError") {
-        userMessage = "Quá thời gian chờ (7 phút). Mạng chậm hoặc model bận. Thử lại sau.";
-      } else if (typeof navigator !== "undefined" && !navigator.onLine) {
-        userMessage = "Mất kết nối mạng. Kiểm tra và thử lại.";
-      } else {
-        userMessage = `Lỗi tóm tắt: ${error.message}`;
-      }
-      toast.error(userMessage);
-    } finally {
-      onRefresh?.();
-    }
+      await requestSummary(meetingAiSessionId("summary", meeting.id), crypto.randomUUID(), selection);
+      toast.success("Đã tóm tắt xong cuộc họp!");
+    } catch (error) {
+      const failure = error as { code?: string; message?: string };
+      if (failure.code === "AI_MEETING_BUSY") toast.info(failure.message || "Cuộc họp đang được tóm tắt.");
+      else toast.error(failure.message || "Không thể tạo biên bản. Vui lòng thử lại.");
     } finally {
       activeSummaries.delete(operationKey);
+      onRefresh?.();
     }
   }, [user, toast, onRefresh]);
 }

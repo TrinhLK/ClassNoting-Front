@@ -176,37 +176,14 @@ export const requestSegmentSummary = async (text: string, sessionId: string, pre
 
 // Gọi Gemini trả về Text luôn
 export const requestSummary = async (
-  text: string,
   sessionId: string,
-  templateStructure?: string,
-  objectives?: string,
-  createdAt?: number,
-  duration?: number,
-  summaryOperationId?: string
+  summaryOperationId: string,
+  summaryTemplate?: { id: string; custom: boolean; version?: string }
 ): Promise<string> => {
-  try {
-    const data = await postGemini({
-      text: text,
-      mode: "full", // Báo hiệu tóm tắt full
-      sessionId,
-      templateStructure: templateStructure,
-      meetingObjectives: objectives,
-      createdAt: createdAt,
-      duration: duration,
-      timeZone: getLocalReportTimeZone(),
-      summaryOperationId,
-    });
-
-    if (data.summary) {
-      return data.summary;
-    }
-
-    throw new Error("Model trả về nội dung rỗng");
-
-  } catch (e) {
-    console.error("Lỗi Full Summary:", e);
-    throw e;
-  }
+  const data = await postGemini({ mode: "full", sessionId, timeZone: getLocalReportTimeZone(),
+    summaryOperationId, summaryTemplate });
+  if (typeof data.summary !== "string" || !data.summary.trim()) throw new Error("AI chưa trả biên bản.");
+  return data.summary;
 };
 
 export interface FillContext {

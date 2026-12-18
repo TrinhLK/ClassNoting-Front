@@ -24,8 +24,7 @@ it("summarizes all stored transcript and preserves live insights", async () => {
   expect(body.aiMeeting).toEqual({ kind: "live", id: "live-test" });
   expect(body.timeZone).toBe("Asia/Tokyo");
   expect(m.generate.mock.calls[0][0].headers.get("Authorization")).toBe("Bearer owner-test-token");
-  expect(body.text).toContain("Nội dung đầu");
-  expect(body.text).toContain("Nội dung cuối");
+  expect(body).not.toHaveProperty("text");
   expect(m.update.mock.calls[0][1].fullSummary).toContain("Biên bản");
   expect(m.update.mock.calls[0][1]).not.toHaveProperty("summary");
 });

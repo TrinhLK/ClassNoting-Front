@@ -7,7 +7,7 @@ export function validateParagraphPlan(value:unknown,slots:WordSlot[]):ParagraphR
  const ids=new Set(slots.map(s=>s.id)),seen=new Set<string>();let chars=0;
  for(const row of rows){
   if(!row||!ids.has(row.id)||seen.has(row.id)||typeof row.text!=='string'||row.text.length>30000)throw new Error('AI trả vị trí điền Word không hợp lệ.');
-  if(/<\/?(?:thought|thinking|reasoning|br|p|div|table)\b/i.test(row.text))throw new Error('Nội dung Word chứa mã định dạng không hợp lệ.');
+  if(/<\/?(?:thought|thinking|reasoning|br|p|div|table)\b/i.test(row.text) || /\b(?:https?|file|javascript):/i.test(row.text))throw new Error('Nội dung Word chứa mã định dạng hoặc đường dẫn không hợp lệ.');
   seen.add(row.id);chars+=row.text.length;
  }
  if(chars>200000)throw new Error('Nội dung điền Word quá dài.');

@@ -89,6 +89,8 @@ export default function SummaryPanel({
   };
 
   const MarkdownComponents: Components = {
+    img: () => null,
+    a: ({ children }) => <span>{children}</span>,
     p: ({ children }) => <p className="mb-3 leading-relaxed">{handleChildren(children)}</p>,
     li: ({ children }) => <li className="mb-1 leading-relaxed">{handleChildren(children)}</li>,
     ul: ({ children }) => <ul className="list-disc pl-6 mb-3 space-y-1">{handleChildren(children)}</ul>,
@@ -166,7 +168,7 @@ export default function SummaryPanel({
             >
               {readerSummary.startsWith("<") ? (
                 <div
-                  className="overflow-x-auto text-sm text-slate-700 leading-relaxed [overflow-wrap:anywhere] [&_img]:max-w-full"
+                  className="overflow-x-auto text-sm text-slate-700 leading-relaxed [overflow-wrap:anywhere]"
                   dangerouslySetInnerHTML={{ __html: formatHtmlSummary(sanitizeHtml(readerSummary)) }}
                 />
               ) : (

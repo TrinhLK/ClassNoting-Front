@@ -1,4 +1,4 @@
-import JSZip from "jszip";
+import { openSafeWordPackage } from "./word-package";
 
 export const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 export type WordSource = { path: string; name: string; formIndex?: number };
@@ -46,13 +46,9 @@ function textNodes(xml:string,prefix:string) {
 const isEditable = (xml:string,prefix:string) => !new RegExp(`<${reEscape(prefix)}:(?:fldChar|fldSimple|instrText|drawing|pict|del|sdt)(?=[\\s/>])`).test(xml);
 
 async function openWord(file:Blob) {
-  if (file.size > 5*1024*1024) throw new Error("File mẫu tối đa 5 MB.");
-  const zip = await JSZip.loadAsync(await file.arrayBuffer());
-  let unpacked=0;
-  const entries=Object.values(zip.files);
-  if(entries.length>2000) throw new Error("Mẫu Word quá lớn.");
-  for(const entry of entries) unpacked+=(entry as unknown as {_data?:{uncompressedSize?:number}})._data?.uncompressedSize||0;
-  if(unpacked>20*1024*1024) throw new Error("Mẫu Word quá lớn sau giải nén.");
+  const zip = await openSafeWordPackage(file).catch(() => {
+    throw new Error("Mẫu Word quá lớn, không hợp lệ hoặc có nội dung ngoài được nhúng.");
+  });
   const part=zip.file("word/document.xml");
   if(!part) throw new Error("Mẫu Word thiếu nội dung gốc.");
   return {zip,xml:await part.async("string")};

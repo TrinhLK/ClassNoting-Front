@@ -41,7 +41,7 @@ export default function MarkdownContent({ content, className }: MarkdownContentP
   if (!content) return null;
   return (
     <div className={cn("max-w-none", className)}>
-      <ReactMarkdown components={components}>{content}</ReactMarkdown>
+      <ReactMarkdown components={{ ...components, img: () => null, a: ({ children }) => <span>{children}</span> }}>{content}</ReactMarkdown>
     </div>
   );
 }

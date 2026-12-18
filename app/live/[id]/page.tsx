@@ -224,7 +224,7 @@ export default function LiveViewerPage() {
             {session.fullSummary && !showInsights ? (
               <div className="prose prose-sm max-w-none">
                 {session.status === "live" && <p className="text-xs text-slate-500">Bản tóm tắt gồm nội dung đến lần tóm tắt gần nhất.</p>}
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{session.fullSummary}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{session.fullSummary}</ReactMarkdown>
               </div>
             ) : session.summary ? (
               <div className="prose prose-sm prose-slate max-w-none">
