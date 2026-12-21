@@ -16,7 +16,7 @@ Gateway chạy một tác vụ suy luận và nhận tối đa hai tác vụ đ�
 
 ## Định tuyến tóm tắt của EzNoting
 
-**Qwen4 là model ưu tiên cho Live Insights và Tóm tắt lại khi Worker có `QWEN_SUMMARIES_ENABLED=true`. Gemini là dự phòng cho cả hai luồng.** Khi biến này bị tắt hoặc thiếu cấu hình Qwen4, Worker xử lý trực tiếp qua Gemini. Các tác vụ AI khác vẫn đi theo cấu hình riêng hiện có.
+**EzNoting dùng Gemini trực tiếp cho Live Insight và Tóm tắt lại với `QWEN_SUMMARIES_ENABLED=false`.** Chỉ khi đặt `QWEN_SUMMARIES_ENABLED=true`, Worker mới ưu tiên Qwen4 và dùng Gemini dự phòng. Các tác vụ AI khác vẫn đi theo cấu hình riêng hiện có.
 
 - Live Insights thử Qwen4 trong tối đa 35 giây. Khi VPS bận, giao diện chờ trước khi thử lại. Worker chỉ dùng Gemini nếu kết nối Qwen4 không hoạt động hoặc dịch vụ báo không khả dụng. Lỗi dữ liệu, xác thực hoặc hết thời gian suy luận được báo riêng.
 - Tóm tắt lại gửi tuần tự các phần nguồn đã bỏ metadata lặp sang Qwen4. Khi một phần hết thời gian suy luận, Worker chia nhỏ cả phần đang xử lý và những phần còn lại để tránh lặp lại cùng một ngưỡng chờ. Giao diện hiện tiến độ, Worker ghép theo mốc thời gian gốc và chỉ lưu khi đã xử lý toàn bộ nguồn. Lượt tóm tắt dài chờ tối đa 50 phút và cần giữ phiên đang mở. Khi dịch vụ Qwen4 mất kết nối, Gemini xử lý dự phòng toàn bộ nguồn.
