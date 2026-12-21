@@ -14,6 +14,15 @@ Khi gọi API, gửi `CF-Access-Client-Id`, `CF-Access-Client-Secret` và User-A
 
 Gateway chạy một tác vụ suy luận và nhận tối đa hai tác vụ đợi. Yêu cầu vượt số chỗ hoặc đợi quá 15 giây nhận HTTP 429 kèm `Retry-After`. Cloudflare Access xác thực quyền của từng hệ thống, còn gateway áp dụng giới hạn tải chung.
 
+## Định tuyến tóm tắt của EzNoting
+
+**Qwen4 là model ưu tiên cho Live Insights và Tóm tắt lại khi Worker có `QWEN_SUMMARIES_ENABLED=true`. Gemini là dự phòng cho cả hai luồng.** Khi biến này bị tắt hoặc thiếu cấu hình Qwen4, Worker xử lý trực tiếp qua Gemini. Các tác vụ AI khác vẫn đi theo cấu hình riêng hiện có.
+
+- Live Insights thử Qwen4 trong tối đa 35 giây. Khi endpoint lỗi, quá tải, quá hạn hoặc trả nội dung không hợp lệ, Worker gửi lại đoạn cần tóm tắt cho Gemini.
+- Tóm tắt lại thử Qwen4 trong tổng cộng tối đa 65 giây. Worker chia nguồn theo kích thước thành tối đa 4 phần và xử lý tuần tự. Khi nguồn vượt giới hạn hoặc một phần lỗi kiểm tra JSON, trích dẫn hay số liệu, Gemini xử lý lại toàn bộ nguồn. Worker chỉ ghi biên bản sau khi kết quả hoàn chỉnh vượt qua kiểm tra nguồn và phiên bản cuộc họp.
+- Worker dùng hạn mức riêng cho Qwen4 để một lần gọi dự phòng không bị tính vào hạn mức Qwen4. Log `[qwen-summary]` ghi mã yêu cầu, luồng, thời gian và lý do chuyển sang Gemini. Transcript, nội dung biên bản và khóa truy cập nằm ngoài log này.
+- Chạy `npm test -- tests/api/qwen-summary.test.ts` để kiểm tra hai luồng. Trước khi bật trên production, kiểm thử endpoint bằng transcript giả lập và xác nhận Cloudflare Tunnel sử dụng token kết nối hiện hành. Tắt `QWEN_SUMMARIES_ENABLED` để chuyển cả hai luồng về Gemini.
+
 ## Dịch vụ trên VPS
 
 - `ez-qwen-model.service` chạy llama.cpp ARM64 b13368 với Qwen4 ISTA-DASLab IQ3_XXS và bảng n-gram BF16, lưu trong `/home/ubuntu/qwen4-service`.

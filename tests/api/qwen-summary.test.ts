@@ -1,0 +1,203 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { POST } from "@/app/api/gemini/route";
+import { memoryFirestore } from "@/tests/helpers/admin-firestore";
+import { makeRequest } from "@/tests/helpers/fixtures";
+
+const state = vi.hoisted(() => ({ store: new Map<string, any>(), db: null as any }));
+vi.mock("@/app/lib/firebase-admin", () => ({ getAdminDb: () => state.db }));
+vi.mock("@/app/lib/rate-limit", () => ({ checkRateLimit: () => ({ allowed: true }) }));
+vi.mock("@/app/lib/extension-auth", () => ({ verifyExtensionAuth: async () => ({ uid: "owner" }) }));
+vi.mock("@/app/lib/ai-account", async importOriginal => ({
+  ...await importOriginal<typeof import("@/app/lib/ai-account")>(),
+  authorizeAiUsage: async () => ({ apiKey: "private-gemini-key", personal: true }),
+}));
+
+const fetchMock = vi.fn();
+const qwenUrl = "https://llm.noting.io.vn/v1/chat/completions";
+const geminiUrl = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+const source = "Nhóm thống nhất kiểm thử API trước khi phát hành.";
+const fallbackText = "Bản tóm tắt từ Gemini";
+const meetingPath = "meetings/test-meeting";
+const live = {
+  mode: "segment", text: source, sessionId: "test-live-session",
+  aiMeeting: { kind: "live", id: "test-live-session" }, previousSummary: "Đã bàn về giao diện.",
+};
+const full = { mode: "full", sessionId: "summary-test-meeting", aiMeeting: { kind: "meeting", id: "test-meeting" }, summaryOperationId: "test-summary" };
+const completion = (content: string, finish_reason = "stop") =>
+  Response.json({ choices: [{ finish_reason, message: { content } }] });
+const row = (quote = source, value = source) => JSON.stringify({ items: [{ section: 0, source: 0, quote, values: [value] }] });
+const calls = () => fetchMock.mock.calls.map(([url]) => url);
+const requestBody = (index = 0) => JSON.parse(fetchMock.mock.calls[index][1].body);
+const segments = (items: string[]) => items.map((text, index) => ({ text, speakerId: "s", start: 66 + index * 70, end: 67 + index * 70 }));
+
+beforeEach(() => {
+  state.store.clear();
+  state.db = memoryFirestore(state.store);
+  state.store.set(meetingPath, {
+    userId: "owner", createdAt: Date.UTC(2026, 11, 21), duration: 3600,
+    segments: segments([source]), speakers: [{ id: "s", name: "Lan" }],
+    status: "completed", summary: "Biên bản đã lưu",
+  });
+  vi.stubEnv("QWEN_SUMMARIES_ENABLED", "true");
+  vi.stubEnv("QWEN_API_BASE_URL", "https://llm.noting.io.vn/v1");
+  vi.stubEnv("QWEN_ACCESS_CLIENT_ID", "test-id");
+  vi.stubEnv("QWEN_ACCESS_CLIENT_SECRET", "test-secret");
+  vi.stubEnv("GEMINI_SYSTEM_DISABLED", "0");
+  vi.stubGlobal("fetch", fetchMock.mockReset());
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it.each([source, "KHONG_CO_Y_MOI"])("serves live insight from Qwen: %s", async content => {
+  fetchMock.mockResolvedValueOnce(completion(content));
+  const response = await POST(makeRequest(live));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ summary: content });
+  expect(calls()).toEqual([qwenUrl]);
+  expect(fetchMock.mock.calls[0][1]).toMatchObject({
+    redirect: "error",
+    headers: { "CF-Access-Client-Id": "test-id", "CF-Access-Client-Secret": "test-secret", "User-Agent": "EzNoting-Qwen4/1.0" },
+  });
+  expect(fetchMock.mock.calls[0][1].headers.Authorization).toBeUndefined();
+  expect(requestBody().model).toBe("qwen4-35b-a3b");
+  expect(JSON.parse(requestBody().messages[1].content)).toEqual({ text: source, previousSummary: live.previousSummary });
+});
+
+it.each([401, 429, 503])("falls back for live insight when Qwen returns %i", async status => {
+  fetchMock.mockResolvedValueOnce(new Response("provider error", { status })).mockResolvedValueOnce(completion(fallbackText));
+  expect(await (await POST(makeRequest(live))).json()).toEqual({ summary: fallbackText });
+  expect(calls()).toEqual([qwenUrl, geminiUrl]);
+  expect(fetchMock.mock.calls[1][1].headers).toEqual({ "Content-Type": "application/json", Authorization: "Bearer private-gemini-key" });
+});
+
+it("falls back for live insight when Qwen exceeds its deadline", async () => {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const qwenDeadline = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 35_000 ? qwenDeadline.signal : timeout(ms));
+  fetchMock.mockImplementationOnce(async (_, { signal }) => {
+    qwenDeadline.abort();
+    signal.throwIfAborted();
+  }).mockResolvedValueOnce(completion(fallbackText));
+  expect(await (await POST(makeRequest(live))).json()).toEqual({ summary: fallbackText });
+  expect(calls()).toEqual([qwenUrl, geminiUrl]);
+});
+
+it("does not call Gemini after the client cancels", async () => {
+  const abort = new AbortController();
+  fetchMock.mockImplementationOnce(async (_, { signal }) => {
+    abort.abort();
+    signal.throwIfAborted();
+  });
+  await POST(new Request("https://noting.io.vn/api/gemini", {
+    method: "POST", body: JSON.stringify(live), signal: abort.signal,
+  }));
+  expect(calls()).toEqual([qwenUrl]);
+});
+
+it.each([["QWEN_SUMMARIES_ENABLED", "false"], ["QWEN_API_BASE_URL", "https://other.invalid/v1"], ["QWEN_ACCESS_CLIENT_SECRET", ""]])
+("uses Gemini without attempting Qwen if %s is unavailable", async (key, value) => {
+  vi.stubEnv(key, value);
+  fetchMock.mockResolvedValueOnce(completion(fallbackText));
+  expect(await (await POST(makeRequest(live))).json()).toEqual({ summary: fallbackText });
+  expect(calls()).toEqual([geminiUrl]);
+});
+
+it("keeps other Gemini features on their existing provider", async () => {
+  fetchMock.mockResolvedValueOnce(completion("[]"));
+  expect((await POST(makeRequest({ ...live, mode: "extract_json" }))).status).toBe(200);
+  expect(calls()).toEqual([geminiUrl]);
+});
+
+it("summarizes paged transcript and chat, preserving timestamps across Qwen chunks and saving one validated report", async () => {
+  const chat = "Minh xác nhận sẽ gửi báo cáo kiểm thử cho cả nhóm.";
+  const rows = segments([source + " Kiểm tra tích hợp.".repeat(200), "Lan xác nhận phát hành sau khi nghiệm thu." + " Kiểm tra tích hợp.".repeat(200)]);
+  const initial = state.store.get(meetingPath);
+  state.store.set(meetingPath, { ...initial, contentPaged: true, contentGeneration: "g1", segments: [] });
+  state.store.set(meetingPath + "/content/g1_0", { index: 0, generation: "g1", segments: rows });
+  state.store.set(meetingPath + "/content/g1_1", { index: 1, generation: "g1",
+    chatMessages: [{ sender: "Minh", text: chat, timestamp: initial.createdAt + 210_000 }] });
+  fetchMock.mockResolvedValueOnce(completion(row()))
+    .mockImplementationOnce(async (_, options) => {
+      const evidence = JSON.parse(JSON.parse(options.body).messages[1].content).evidence;
+      const index = evidence.findIndex((item: { text: string }) => item.text === chat);
+      expect(index).toBeGreaterThanOrEqual(0);
+      return completion(JSON.stringify({ items: [{ section: 0, source: index, quote: chat, values: [chat] }] }));
+    });
+  const response = await POST(makeRequest(full));
+  expect(response.status).toBe(200);
+  const { summary } = await response.json();
+  expect(summary).toContain("[01:06]");
+  expect(summary).toContain("[03:30]");
+  expect(summary).toContain(chat);
+  expect(calls()).toEqual([qwenUrl, qwenUrl]);
+  expect(requestBody().response_format).toEqual({ type: "json_object" });
+  expect(state.store.get(meetingPath)).toMatchObject({ status: "completed", summary, summaryProgress: { stage: "completed" } });
+});
+
+it.each([["length", row()], ["stop", row("Trích dẫn không tồn tại")], ["stop", "not-json"], ["stop", row(source, "Chi phí 700 triệu")]])
+("falls back before writing an invalid full Qwen result (%s, %s)", async (finish, invalid) => {
+  fetchMock.mockResolvedValueOnce(completion(invalid, finish)).mockImplementationOnce(async () => {
+    expect(state.store.get(meetingPath)).toMatchObject({ status: "summarizing", summary: "Biên bản đã lưu" });
+    return completion(row(source, "Đã chốt kiểm thử API"));
+  });
+  const response = await POST(makeRequest(full));
+  expect(response.status).toBe(200);
+  expect((await response.json()).summary).toContain("Đã chốt kiểm thử API");
+  expect(calls()).toEqual([qwenUrl, geminiUrl]);
+  expect(requestBody(1).response_format.type).toBe("json_schema");
+});
+
+it("sends oversized meetings to Gemini in full, without sending partial data to Qwen", async () => {
+  const rows = segments(Array.from({ length: 9 }, () => source + " Kiểm tra tích hợp.".repeat(220)));
+  state.store.get(meetingPath).segments = rows;
+  fetchMock.mockResolvedValueOnce(completion(row()));
+  expect((await POST(makeRequest(full))).status).toBe(200);
+  expect(calls()).toEqual([geminiUrl]);
+  expect(JSON.parse(requestBody().messages[1].content).evidence).toHaveLength(rows.length);
+});
+
+it("preserves the saved report and marks the operation failed when both providers fail", async () => {
+  fetchMock.mockResolvedValueOnce(new Response("", { status: 503 })).mockResolvedValueOnce(completion("invalid JSON"));
+  expect((await POST(makeRequest(full))).status).toBe(422);
+  expect(calls()).toEqual([qwenUrl, geminiUrl]);
+  expect(state.store.get(meetingPath)).toMatchObject({
+    status: "completed", summary: "Biên bản đã lưu", summaryProgress: { stage: "failed" },
+  });
+});
+
+it("rejects a full summary for another owner's meeting before sending any data", async () => {
+  state.store.get(meetingPath).userId = "other";
+  expect((await POST(makeRequest(full))).status).toBe(403);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("restarts from the full source with Gemini if a later Qwen chunk fails", async () => {
+  const extra = " Kiểm tra tích hợp.".repeat(200);
+  state.store.get(meetingPath).segments = segments([source + extra, "Bàn về tài liệu." + extra]);
+  fetchMock.mockResolvedValueOnce(completion(row(source, "Kết quả trung gian")))
+    .mockResolvedValueOnce(new Response("", { status: 429 }))
+    .mockResolvedValueOnce(completion(row()));
+  const response = await POST(makeRequest(full));
+  expect(response.status).toBe(200);
+  expect((await response.json()).summary).not.toContain("Kết quả trung gian");
+  expect(calls()).toEqual([qwenUrl, qwenUrl, geminiUrl]);
+  expect(JSON.parse(requestBody(2).messages[1].content).evidence).toHaveLength(2);
+});
+
+it("leaves the Gemini quota available when Qwen exhausts its room quota", async () => {
+  fetchMock.mockImplementation(async (url) => url === qwenUrl
+    ? new Response("", { status: 429 }) : completion(fallbackText));
+  for (let i = 0; i < 5; i++) {
+    expect((await POST(makeRequest(live))).status).toBe(200);
+  }
+  expect(calls().filter(url => url === geminiUrl)).toHaveLength(5);
+  const counters = Array.from(state.store.keys());
+  expect(counters.some(key => key.startsWith("server_ai_execution/qwen-room-"))).toBe(true);
+  expect(counters.some(key => key.startsWith("server_ai_execution/room-"))).toBe(true);
+});

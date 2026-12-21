@@ -11,6 +11,7 @@ import { verifyExtensionAuth } from "@/app/lib/extension-auth";
 import { authorizeAiUsage, AiAccountError, AI_SETTINGS_URL, type AiMeetingScope } from "@/app/lib/ai-account";
 import { reserveModelCall } from "@/app/lib/ai-execution";
 import { createSecureSummary, type ModelTask } from "@/app/lib/secure-summary";
+import { qwenInsight, qwenSummary } from "@/app/lib/qwen-summary";
 import { getAdminDb } from "@/app/lib/firebase-admin";
 
 import { meetingAction, type MeetingAction } from "@/app/lib/meeting-issues";
@@ -197,15 +198,17 @@ export async function POST(req: Request) {
     access = await authorizeAiUsage(auth.uid, scope);
     const signal = AbortSignal.any([req.signal, AbortSignal.timeout(mode === "full" ? 180000 : 90000)]);
     const room = scope && !Array.isArray(scope) && isValidAiSessionId(scope.id) ? scope.id : undefined;
-    const execute = (task: ModelTask) => generate(task, mode as keyof typeof MODELS, requestId, access!, auth.uid,
-      room && mode === "segment" ? `live-insights:${room}` : room, signal);
+    const quotaRoom = room && mode === "segment" ? `live-insights:${room}` : room;
+    const execute = (task: ModelTask) => generate(task, mode as keyof typeof MODELS, requestId, access!, auth.uid, quotaRoom, signal);
+    const preferred = mode === "segment" || mode === "full" ? qwenSummary(mode, requestId, signal,
+      (bytes, tokens) => reserveModelCall(auth.uid, false, bytes, tokens, quotaRoom, "qwen")) : undefined;
     const generateText = (prompt: string) => execute({ system: dataOnly, data: prompt });
     const complete = (summary: string) => NextResponse.json({ summary }, { headers: { "Cache-Control": "private, no-store" } });
 
     if (mode === "full") {
       const operationId = typeof summaryOperationId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(summaryOperationId)
         ? summaryOperationId : requestId;
-      return complete(await createSecureSummary({ uid: auth.uid, scope, template: summaryTemplate, timeZone, operationId, generate: execute }));
+      return complete(await createSecureSummary({ uid: auth.uid, scope, template: summaryTemplate, timeZone, operationId, generate: execute, preferred }));
     }
 
     let prompt = "";
@@ -283,11 +286,12 @@ export async function POST(req: Request) {
         : "[]";
       return await complete(cleanText);
     } else if (mode === "segment") {
-      const insight = await execute({
+      const task = {
         system: `${dataOnly} Tóm tắt bằng tiếng Việt, tối đa 4 ý mới từ đoạn hội thoại. Giữ thuật ngữ chuyên ngành. Bỏ ý đã có trong tóm tắt trước. Nếu không có ý mới, trả đúng KHONG_CO_Y_MOI.`,
         data: JSON.stringify({ text, previousSummary: typeof previousSummary === "string" ? previousSummary.slice(-1800) : "" }),
-      });
-      return complete(stripCjk(insight));
+      };
+      const fallback = async () => stripCjk(await execute(task));
+      return complete(await (preferred ? qwenInsight(preferred, task, fallback) : fallback()));
     } else if (mode === "fill_placeholders") {
       const placeholderList = Array.isArray(placeholders) ? placeholders : [];
       if (placeholderList.length === 0) {
