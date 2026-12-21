@@ -61,7 +61,8 @@ export default function MeetingDetailState({
 }) {
   const { toast } = useGlobalUI();
   const minuteBalance = useMinuteBalance();
-  const canUsePremium = !isReadOnly && minuteBalance?.canUsePremium === true;
+  // Show premium actions at once; each one checks the balance on the server when used.
+  const canUsePremium = !isReadOnly && minuteBalance?.canUsePremium !== false;
   const [showDocsFill, setShowDocsFill] = useState(false);
   const [shareSettingsOpen, setShareSettingsOpen] = useState(false);
   const [includeAttendance, setIncludeAttendance] = useState<boolean | null>(null);
