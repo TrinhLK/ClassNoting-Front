@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { formatFilledParagraph, PARAGRAPH_MARK } from "./wordRichText";
 
 export const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 export type WordSource = { path: string; name: string; formIndex?: number };
@@ -63,12 +64,10 @@ export async function wordTemplateSlots(file:Blob):Promise<WordSlot[]> {
 }
 function plainText(text:string) {
   return text.replace(/<br\s*\/?\s*>/gi,"\n").replace(/<\/?(?:b|strong|i|em|p|div|span)(?:\s[^>]*)?>/gi,"")
-    .replace(/^\s*#{1,6}\s+/gm,"").replace(/\*\*([^*]+)\*\*/g,"$1").replace(/__([^_]+)__/g,"$1")
-    .replace(/^[ \t]*[-*+]\s+/gm,"")
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,"");
 }
 function textElement(text:string,prefix:string) {
-  return text.split(/\r?\n/).map(line=>`<${prefix}:t xml:space="preserve">${escapeXml(line)}</${prefix}:t>`).join(`<${prefix}:br/>`);
+  return text.split(/\r?\n/).map(line=>`<${prefix}:t xml:space="preserve">${escapeXml(line)}</${prefix}:t>`).join(PARAGRAPH_MARK);
 }
 function replaceInParagraph(xml:string,prefix:string,edit:WordEdit) {
   const nodes=textNodes(xml,prefix),old=nodes.map(n=>n.text).join("");
@@ -156,6 +155,8 @@ export async function fillWordTemplate(file:Blob,edits:WordEdit[]):Promise<Blob>
     for(let i=1;i<ranges.length;i++) if(ranges[i].at+ranges[i].e.find.length>ranges[i-1].at || ranges[i].at===ranges[i-1].at) throw new Error("Các vị trí điền Word bị trùng.");
     let changed=p.xml;
     for(const {e} of ranges) changed=replaceInParagraph(changed,p.prefix,e);
+    // New lines become real paragraphs; "- ", **bold** and *italic* become Word formatting.
+    changed=formatFilledParagraph(changed,p.prefix);
     output=output.slice(0,p.start)+changed+output.slice(p.end);
   }
   zip.file("word/document.xml",output);

@@ -7,6 +7,8 @@ import { paragraphPlanEdits, validateParagraphPlan } from './paragraphPlan';
 import { loadWordFile, saveWordFile, wordSummaryHash, wordExportIdentity } from './templateStorage';
 import { stripEvidenceReferences, stripTimestamps } from '../text';
 
+// 6: rich paragraphs (justified, bullets, bold/italic). Older cached files and plans are rebuilt once.
+const WORD_FORMAT_VERSION=6;
 const files=new Map<string,Promise<Blob>>();
 export function clearWordExportMemoryCache(){files.clear();}
 type Notify=(message:string)=>void;
@@ -22,7 +24,7 @@ export async function exportWordTemplate(meeting:Meeting,notify:Notify=()=>{}):P
  const work=(async()=>{
   notify('Xuất Word · 1/3: Đang tải mẫu gốc...');
   const cache=meeting.summaryDocx;
-  if(cache && [3,5].includes(cache.formatVersion||0) && cache.summaryHash===summaryHash && cache.templatePath===templatePath){
+  if(cache && cache.formatVersion===WORD_FORMAT_VERSION && cache.summaryHash===summaryHash && cache.templatePath===templatePath){
    try{return await loadWordFile(cache);}catch{/* Regenerate from a valid saved plan if the cached file was removed. */}
   }
   const original=await loadWordFile(source);
@@ -30,7 +32,7 @@ export async function exportWordTemplate(meeting:Meeting,notify:Notify=()=>{}):P
   const slots=await wordTemplateSlots(file);
   const saved=meeting.summaryWordPlan;
   let plan;
-  if(saved?.summaryHash===summaryHash && saved.templatePath===templatePath && [4,5].includes(saved.formatVersion)){
+  if(saved?.summaryHash===summaryHash && saved.templatePath===templatePath && saved.formatVersion===WORD_FORMAT_VERSION){
    try{plan=validateParagraphPlan(saved.replacements,slots);}catch{/* Invalid cached plans are never used. */}
   }
   if(!plan){
@@ -43,8 +45,8 @@ export async function exportWordTemplate(meeting:Meeting,notify:Notify=()=>{}):P
   notify('Xuất Word · 3/3: Đang ghép và kiểm tra file...');
   const blob=await fillWordTemplate(file,edits);
   // Deliver first. Slow/unavailable cache storage must never block the download.
-  void updateMeetingProcess(meeting.id,{summaryWordPlan:{summaryHash,templatePath,formatVersion:5,replacements:plan}}).catch(()=>{});
-  void saveWordFile(blob,`${meeting.title}.docx`).then(saved=>updateMeetingProcess(meeting.id,{summaryDocx:{...saved,summaryHash,templatePath,formatVersion:5}})).catch(()=>{});
+  void updateMeetingProcess(meeting.id,{summaryWordPlan:{summaryHash,templatePath,formatVersion:WORD_FORMAT_VERSION,replacements:plan}}).catch(()=>{});
+  void saveWordFile(blob,`${meeting.title}.docx`).then(saved=>updateMeetingProcess(meeting.id,{summaryDocx:{...saved,summaryHash,templatePath,formatVersion:WORD_FORMAT_VERSION}})).catch(()=>{});
   return blob;
  })();
  files.set(key,work);

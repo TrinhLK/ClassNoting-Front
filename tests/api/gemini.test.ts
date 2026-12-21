@@ -161,7 +161,7 @@ describe("POST /api/gemini — retry + validate (bug unknown, test logic mới)"
     expect(res.status).toBe(200);
     expect(JSON.parse((await res.json()).summary)).toEqual([{id:"p0",find:"Lan",text:"Chi"}]);
     const prompt=JSON.parse(fetchMock.mock.calls[0][1].body).messages[0].content;
-    expect(prompt).toContain("FILE WORD GỐC");expect(prompt).toContain("không Markdown");
+    expect(prompt).toContain("FILE WORD GỐC");expect(prompt).toContain("**chữ đậm**");expect(prompt).toContain("Không dùng HTML");
   });
 
   it("rejects oversized or duplicate Word slots before invoking the model", async () => {

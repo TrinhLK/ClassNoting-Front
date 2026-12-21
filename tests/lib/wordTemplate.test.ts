@@ -18,10 +18,10 @@ it('patches a name split across styled runs without reconstructing other package
  expect((await wordTemplateSlots(output))[0].text).toBe('Học viên Lê Văn Bình, đã trình bày.');
  expect(xml).not.toContain('Nguyễn');
 });
-it('fills ruled blank paragraphs with Word breaks without leaving a wrapping leader tab',async()=>{
+it('fills ruled blank paragraphs with separate Word paragraphs without leaving a wrapping leader tab',async()=>{
  const output=await fillWordTemplate(await word('<w:p><w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9000"/></w:tabs></w:pPr><w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:tab/></w:r></w:p>'),[{id:'p0',find:'',text:'#### Câu hỏi<br>**Trả lời** & kết luận'}]);
  const z=await JSZip.loadAsync(await output.arrayBuffer());const xml=await z.file('word/document.xml')!.async('string');
- expect(xml).toContain('<w:br/>');expect(xml).toContain('Trả lời &amp; kết luận');expect(xml).not.toMatch(/####|\*\*|&lt;br/);
+ expect(xml.match(/<w:p>/g)).toHaveLength(2);expect(xml).toContain('<w:b/><w:bCs/>');expect(xml).toContain('Trả lời</w:t>');expect(xml).toContain(' &amp; kết luận');expect(xml).not.toMatch(/####|\*\*|&lt;br|cn:p/);
  expect(xml).not.toContain('<w:tab/>');
  expect(xml).toContain('w:leader="dot"');
 });
@@ -53,7 +53,7 @@ it('validates model edits against exact paragraph IDs, source text and context l
  expect(validWordSlots(slots)).toBe(true);expect(validWordSlots([...slots,...slots])).toBe(false);
  expect(()=>validateWordEdits([{id:'p9',find:'Lan',text:'An'}],slots)).toThrow();
  expect(()=>validateWordEdits([{id:'p0',find:'Hương',text:'An'}],slots)).toThrow();
- expect(wordFillPrompt('Biên bản mới',slots)).toContain('không Markdown');
+ expect(wordFillPrompt('Biên bản mới',slots)).toContain('căn đều hai bên');
 });
 it('consumes surplus ruled blanks only in filled zones, keeping unfilled zones and signature whitespace',async()=>{
  const rule='<w:p><w:pPr><w:tabs><w:tab w:leader="dot" w:pos="9000"/></w:tabs></w:pPr><w:r><w:tab/></w:r></w:p>';
@@ -69,4 +69,25 @@ it('never consumes the only paragraph of another table cell',async()=>{
  const z=await JSZip.loadAsync(await output.arrayBuffer());
  const xml=await z.file('word/document.xml')!.async('string');
  expect(xml.match(/<w:p>/g)).toHaveLength(2);
+});
+it('turns multi-line filled content into justified paragraphs with real bullets, bold and italic',async()=>{
+ const file=await word('<w:p w14:paraId="1"><w:pPr><w:jc w:val="left"/><w:rPr><w:lang w:val="en-US"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="26"/></w:rPr><w:t>(Nội dung)</w:t></w:r></w:p>');
+ const output=await fillWordTemplate(file,[{id:'p0',find:'(Nội dung)',text:'**1. Tóm tắt:**\n- **Bối cảnh:** SME *rất* bận\n\n- Ý 5*3 thứ hai',literal:true}]);
+ const xml=await (await JSZip.loadAsync(await output.arrayBuffer())).file('word/document.xml')!.async('string');
+ const paragraphs=xml.match(/<w:p[ >][\s\S]*?<\/w:p>/g)!;
+ expect(paragraphs).toHaveLength(3);
+ expect(paragraphs[0]).toContain('w14:paraId="1"');
+ expect(xml).not.toMatch(/\*\*|cn:p|<w:br\/>|>- /);
+ for(const p of paragraphs) {expect(p).toContain('<w:jc w:val="both"/>');expect(p).toMatch(/<w:spacing [^>]*w:after="(60|120)"/);expect(p.indexOf('<w:spacing')).toBeLessThan(p.indexOf('<w:jc'));expect(p.indexOf('<w:jc')).toBeLessThan(p.indexOf('<w:rPr>'));}
+ expect(paragraphs[0]).toContain('<w:rPr><w:b/><w:bCs/><w:sz w:val="26"/></w:rPr><w:t xml:space="preserve">1. Tóm tắt:</w:t>');
+ expect(paragraphs[1]).toContain('<w:ind w:left="567" w:hanging="283"/>');
+ expect(paragraphs[1]).toContain('<w:t>•</w:t><w:tab/>');
+ expect(paragraphs[1]).toContain('<w:i/><w:iCs/><w:sz w:val="26"/></w:rPr><w:t xml:space="preserve">rất</w:t>');
+ expect(paragraphs[2]).toContain('Ý 5*3 thứ hai');
+ expect((await wordTemplateSlots(output)).map(s=>s.text)).toEqual(['1. Tóm tắt:','•Bối cảnh: SME rất bận','•Ý 5*3 thứ hai']);
+});
+it('keeps short single-line replacements in place without changing paragraph layout',async()=>{
+ const output=await fillWordTemplate(await word(),[{id:'p0',find:'Nguyễn Văn An',text:'Lê Văn Bình',literal:true}]);
+ const xml=await (await JSZip.loadAsync(await output.arrayBuffer())).file('word/document.xml')!.async('string');
+ expect(xml).not.toContain('<w:spacing');expect(xml.match(/<w:p>/g)).toHaveLength(1);
 });
