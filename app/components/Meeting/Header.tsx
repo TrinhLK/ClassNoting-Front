@@ -11,6 +11,8 @@ interface MeetingHeaderProps {
   isReadOnly: boolean;
   showTemplateBtn: boolean;
   canUsePremium?: boolean;
+  /** A summary is running: editing actions stay visible but disabled. */
+  locked?: boolean;
   onBack: () => void;
   onEdit: () => void;
   onOpenTemplateModal: () => void;
@@ -26,7 +28,7 @@ interface MeetingHeaderProps {
 }
 
 export default function MeetingHeader({
-  meeting, isReadOnly, showTemplateBtn, canUsePremium = false,
+  meeting, isReadOnly, showTemplateBtn, canUsePremium = false, locked = false,
   onBack, onEdit, onOpenTemplateModal, onOpenDocsFill,
   onShare, onDownloadAudio, onExportParticipants, onExportTxt, onExportDocx, onExportPdf,
   formatDate, formatDuration
@@ -89,7 +91,8 @@ export default function MeetingHeader({
 
           {!isReadOnly && canUsePremium && showTemplateBtn && (
             <Button variant="outline" size="sm" onClick={onOpenTemplateModal} leftIcon={<Sparkles className="w-4 h-4" />}
-              title="Tóm tắt lại"
+              disabled={locked}
+              title={locked ? "Đang tóm tắt cuộc họp này" : "Tóm tắt lại"}
               aria-label="Tóm tắt lại"
               className="hidden md:flex text-orange-700 border-orange-200 bg-orange-50 hover:bg-orange-100">
               Tóm tắt lại
@@ -98,7 +101,8 @@ export default function MeetingHeader({
 
           {!isReadOnly && canUsePremium && (
             <Button variant="outline" size="sm" onClick={onOpenDocsFill} leftIcon={<FileIcon className="w-4 h-4" />}
-              title="Tạo từ template"
+              disabled={locked}
+              title={locked ? "Đang tóm tắt cuộc họp này" : "Tạo từ template"}
               aria-label="Tạo từ template"
               className="hidden md:flex text-indigo-700 border-indigo-200 bg-indigo-50 hover:bg-indigo-100 whitespace-nowrap">
               Tạo từ template
@@ -108,7 +112,8 @@ export default function MeetingHeader({
           {!isReadOnly && <ReportIssue key={meeting.id} meeting={meeting} />}
 
           {!isReadOnly && (
-            <Button variant="primary" size="sm" aria-label="Sửa cuộc họp" className="min-h-9 px-2.5 md:px-3" onClick={onEdit} leftIcon={<Edit3 className="w-4 h-4" />}>
+            <Button variant="primary" size="sm" aria-label="Sửa cuộc họp" className="min-h-9 px-2.5 md:px-3" onClick={onEdit} leftIcon={<Edit3 className="w-4 h-4" />}
+              disabled={locked} title={locked ? "Đang tóm tắt: tạm khoá chỉnh sửa" : undefined}>
               <span className="hidden md:inline">Sửa</span>
             </Button>
           )}

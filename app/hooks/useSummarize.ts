@@ -12,9 +12,24 @@ import { PREMIUM_REQUIRED } from "../lib/minute-plan";
 import { saveClientSummaryFailure } from "../lib/meeting-issues-client";
 import { minuteRequest } from "../lib/minute-client";
 import { deleteFieldValue } from "../lib/utils/firestore";
+import { beginSummaryJob, endSummaryJob, getSummaryJob, type SummaryJob } from "../lib/summary-jobs";
+import { markSummaryCancelled, readSummaryOwner } from "../lib/summary-cancel";
 
-// Shared across hook instances/remounts in this tab while a report is in flight.
-const activeSummaries = new Set<string>();
+// Requests already sent for a job, so a second click cannot start the same job twice.
+const runningJobs = new Set<string>();
+const DEFAULT_TEMPLATE = "Họp Tổng Quát (Mặc định)";
+const refreshDashboard = () => {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("dashboard-refresh"));
+};
+
+/** The status a meeting returns to if this summary is cancelled. */
+function statusBeforeSummary(meeting: Meeting) {
+  if (meeting.status === MEETING_STATUS.DRAFT) return MEETING_STATUS.TRANSCRIBED;
+  if (meeting.status === MEETING_STATUS.SUMMARIZING) {
+    return meeting.summary?.trim() ? MEETING_STATUS.COMPLETED : MEETING_STATUS.TRANSCRIBED;
+  }
+  return meeting.status;
+}
 
 export function useSummarize(onRefresh?: () => void) {
   const { user } = useAuth();
@@ -26,15 +41,31 @@ export function useSummarize(onRefresh?: () => void) {
     templateStructure?: string,
     wordTemplate?: MeetingTemplate
   ) => {
-    const operationKey = `${user?.uid}:${meeting.id}`;
-    if (activeSummaries.has(operationKey)) {
+    // The meeting screen opens the job when the template is picked; other callers open it here.
+    const job: SummaryJob | undefined = getSummaryJob(meeting.id)
+      ?? beginSummaryJob(meeting.id, wordTemplate?.name || DEFAULT_TEMPLATE);
+    if (!job || runningJobs.has(job.operationId)) {
       toast.info("Đang tóm tắt cuộc họp này. Vui lòng đợi kết quả.");
       return;
     }
-    activeSummaries.add(operationKey);
+    runningJobs.add(job.operationId);
+    const { signal } = job.controller;
+    const isDraft = meeting.status === MEETING_STATUS.DRAFT;
+    const meetingId = meeting.id;
+    const { operationId, startedAt, templateName } = job;
+    const previousStatus = statusBeforeSummary(meeting);
+    const progress = (stage: import('../lib/summary-progress').SummaryStage) => ({
+      operationId, stage, startedAt, updatedAt: Date.now(), templateName, previousStatus,
+    });
+    const cancelled = async () => {
+      await markSummaryCancelled(meetingId, operationId, previousStatus).catch(() => {});
+      toast.info("Đã huỷ tóm tắt.");
+    };
+
     try {
     try {
       const { balance } = await minuteRequest<{ balance: MinuteBalance }>("/api/minutes");
+      if (signal.aborted) return void await cancelled();
       if (!balance.canUsePremium) {
         toast.error(PREMIUM_REQUIRED);
         if (user) void saveClientSummaryFailure(user, meeting, "PREMIUM_MINUTES_REQUIRED");
@@ -44,13 +75,6 @@ export function useSummarize(onRefresh?: () => void) {
       toast.error(error instanceof Error ? error.message : "Không kiểm tra được số dư phút.");
       return;
     }
-    const isDraft = meeting.status === MEETING_STATUS.DRAFT;
-    const meetingId = meeting.id;
-    const operationId = crypto.randomUUID();
-    const startedAt = Date.now();
-    const progress = (stage: import('../lib/summary-progress').SummaryStage) => ({
-      operationId, stage, startedAt, updatedAt: Date.now(), templateName: wordTemplate?.name || 'Họp Tổng Quát (Mặc định)',
-    });
 
     if (isDraft) {
       toast.info("Đang đồng bộ bản nháp lên Cloud trước khi tóm tắt...");
@@ -84,8 +108,11 @@ export function useSummarize(onRefresh?: () => void) {
     } else {
       await updateMeetingProcess(meetingId, { status: MEETING_STATUS.SUMMARIZING, summaryProgress: progress('preparing') });
     }
+    // Cancelled while the "processing" state was being saved: put the meeting back.
+    if (signal.aborted) return void await cancelled();
 
     onRefresh?.();
+    refreshDashboard();
 
     try {
       const summary = await requestSummary(
@@ -95,8 +122,16 @@ export function useSummarize(onRefresh?: () => void) {
         meeting.objectives,
         meeting.createdAt,
         meeting.duration,
-        operationId
+        operationId,
+        signal,
       );
+
+      // Another tab may have cancelled or replaced this run while the AI was writing.
+      // If that check itself fails, keep the result rather than lose it.
+      const current = await readSummaryOwner(meetingId).catch(() => undefined);
+      if (signal.aborted || (current && (current.operationId !== operationId || current.stage === "cancelled"))) {
+        return void await cancelled();
+      }
 
       await updateMeetingProcess(meetingId, {
         status: MEETING_STATUS.COMPLETED,
@@ -111,6 +146,10 @@ export function useSummarize(onRefresh?: () => void) {
 
       toast.success(`Đã tóm tắt xong cuộc họp!`);
     } catch (error: any) {
+      if (signal.aborted || error.code === "SUMMARY_CANCELLED") {
+        await cancelled();
+        return;
+      }
       if (error.code === "AI_MEETING_BUSY" || error.status === 409) {
         toast.info(error.message || "Cuộc họp đang được xử lý. Vui lòng đợi kết quả.");
         return;
@@ -125,7 +164,7 @@ export function useSummarize(onRefresh?: () => void) {
 
       await updateMeetingProcess(meetingId, {
         status: !isDraft && meeting.summary?.trim() ? MEETING_STATUS.COMPLETED
-          : [402, 409].includes(error.status) && !isDraft ? meeting.status : MEETING_STATUS.FAILED,
+          : [402, 409].includes(error.status) && !isDraft ? previousStatus : MEETING_STATUS.FAILED,
         errorMessage: error.message,
         summaryProgress: progress('failed'),
       });
@@ -157,7 +196,9 @@ export function useSummarize(onRefresh?: () => void) {
       onRefresh?.();
     }
     } finally {
-      activeSummaries.delete(operationKey);
+      runningJobs.delete(operationId);
+      endSummaryJob(job);
+      refreshDashboard();
     }
   }, [user, toast, onRefresh]);
 }

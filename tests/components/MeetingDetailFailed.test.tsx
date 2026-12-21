@@ -6,6 +6,7 @@ import { mockMeeting } from "@/tests/helpers/fixtures";
 import { MEETING_STATUS } from "@/app/lib/constants";
 import { snapshotMeetingForReprocess } from "@/app/lib/reprocessBackup";
 import MeetingDetailState from "@/app/components/MeetingDetailState";
+import { beginSummaryJob, endSummaryJob } from "@/app/lib/summary-jobs";
 
 const toastSuccess = vi.fn();
 const toastError = vi.fn();
@@ -68,11 +69,17 @@ vi.mock("@/app/lib/db", async (importOriginal) => {
   return { ...actual, updateMeetingProcess: (...args: unknown[]) => updateMeetingProcessMock(...args) };
 });
 
-vi.mock("@/app/components/Meeting/Header", () => ({ default: () => <div data-testid="meeting-header" /> }));
+vi.mock("@/app/components/Meeting/Header", () => ({
+  default: ({ locked }: { locked?: boolean }) => <div data-testid="meeting-header" data-locked={String(!!locked)} />,
+}));
 vi.mock("@/app/components/Meeting/AudioPlayer", () => ({ default: () => <div data-testid="meeting-audio" /> }));
 vi.mock("@/app/components/Meeting/SummaryPanel", () => ({ default: () => <div data-testid="summary-panel" /> }));
 vi.mock("@/app/components/Meeting/SpeakerFilter", () => ({ default: () => <div data-testid="speaker-filter" /> }));
-vi.mock("@/app/components/Meeting/RefinementControl", () => ({ default: () => <div data-testid="refinement" /> }));
+vi.mock("@/app/components/Meeting/RefinementControl", () => ({
+  default: ({ disabled }: { disabled?: boolean }) => <div data-testid="refinement" data-disabled={String(!!disabled)} />,
+}));
+const cancelSummaryMock = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/app/lib/summary-cancel", () => ({ cancelSummary: cancelSummaryMock }));
 vi.mock("@/app/components/TranscriptRow", () => ({ default: () => <div data-testid="transcript-row" /> }));
 vi.mock("@/app/components/TemplateManagerModal", () => ({ default: () => null }));
 vi.mock("@/app/components/DocsFillModal", () => ({ default: () => null }));
@@ -185,5 +192,45 @@ describe("MeetingDetailState failed banner + restore", () => {
       })
     );
     expect(toastSuccess).toHaveBeenCalledWith("Đã khôi phục bản trước khi xử lý lại.");
+  });
+});
+
+describe("MeetingDetailState while a summary runs", () => {
+  it("locks editing and offers cancel when the saved meeting is being summarized", async () => {
+    const user = userEvent.setup();
+    const meeting = mockMeeting({
+      status: MEETING_STATUS.SUMMARIZING,
+      summaryProgress: { operationId: "op-1", stage: "generating", startedAt: Date.now(), updatedAt: Date.now() },
+    });
+    render(<MeetingDetailState meeting={meeting} {...baseProps} />);
+    expect(screen.getByTestId("meeting-header").dataset.locked).toBe("true");
+    expect(screen.getByTestId("refinement").dataset.disabled).toBe("true");
+    expect(screen.getByRole("note").textContent).toContain("tạm khoá chỉnh sửa");
+    await user.click(screen.getByRole("button", { name: "Huỷ" }));
+    expect(cancelSummaryMock).toHaveBeenCalledWith(expect.objectContaining({ id: meeting.id }));
+  });
+
+  it("shows processing the moment this tab starts a summary, before the server knows", () => {
+    const meeting = mockMeeting({ id: "local-job", status: MEETING_STATUS.COMPLETED, summary: "Cũ" });
+    const job = beginSummaryJob(meeting.id, "Mẫu B")!;
+    try {
+      render(<MeetingDetailState meeting={meeting} {...baseProps} />);
+      expect(screen.getByRole("status").textContent).toBe("Chuẩn bị nội dung");
+      expect(screen.getByText("Mẫu: Mẫu B")).toBeTruthy();
+      expect(screen.getByTestId("meeting-header").dataset.locked).toBe("true");
+    } finally {
+      endSummaryJob(job);
+    }
+  });
+
+  it("leaves a finished or cancelled meeting editable", () => {
+    const meeting = mockMeeting({
+      status: MEETING_STATUS.COMPLETED,
+      summaryProgress: { operationId: "op-2", stage: "cancelled", startedAt: 1, updatedAt: 2 },
+    });
+    render(<MeetingDetailState meeting={meeting} {...baseProps} />);
+    expect(screen.getByTestId("meeting-header").dataset.locked).toBe("false");
+    expect(screen.getByText("Đã huỷ tóm tắt")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Huỷ" })).toBeNull();
   });
 });

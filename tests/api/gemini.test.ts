@@ -21,7 +21,8 @@ vi.mock("@/app/lib/ai-account", async () => {
 const fetchMock = vi.fn();
 const naming = vi.hoisted(() => ({ resolve: vi.fn() }));
 const progressUpdates = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock("@/app/lib/summary-progress-server", () => ({ updateSummaryStage: progressUpdates }));
+const operationActive = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/app/lib/summary-progress-server", () => ({ updateSummaryStage: progressUpdates, isSummaryOperationActive: operationActive }));
 vi.mock("@/app/lib/resolve-speaker-names", () => ({ resolveSpeakerNames: naming.resolve }));
 
 beforeEach(() => {
@@ -106,6 +107,37 @@ describe("POST /api/gemini — retry + validate (bug unknown, test logic mới)"
     expect(res.status).toBe(200);
     expect(progressUpdates.mock.calls.map(call=>call[3])).toEqual(['naming','generating','saving']);
     expect(progressUpdates.mock.calls[0].slice(0,3)).toEqual(['old-meeting','test-user','report-1']);
+  });
+
+  it("stops before the AI writes the report when the user cancelled the run", async () => {
+    progressUpdates.mockImplementation((async (...args: unknown[]) => args[3] !== "generating") as never);
+    const res = await POST(makeRequest({mode:'full',sessionId:'summary-old-meeting',text:'Transcript',summaryOperationId:'report-1'}));
+    progressUpdates.mockImplementation(async () => {});
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "SUMMARY_CANCELLED" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(progressUpdates.mock.calls.map(call => (call as unknown[])[3])).not.toContain("failed");
+  });
+
+  it("aborts the AI call without retrying when the run is cancelled from another tab", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementation((_url: string, init: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+      }));
+      const pending = POST(makeRequest({mode:'full',sessionId:'summary-old-meeting',text:'Transcript',summaryOperationId:'report-1'}));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      operationActive.mockResolvedValue(false);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const res = await pending;
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "SUMMARY_CANCELLED" });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      operationActive.mockResolvedValue(true);
+      vi.useRealTimers();
+    }
   });
 
   it("supports naming saved recordings without generating an extra summary", async () => {

@@ -7,6 +7,9 @@ import { MEETING_STATUS, type MeetingStatus } from "@/app/lib/constants";
 import { cn } from "@/app/lib/cn";
 import Avatar from "@/app/components/ui/Avatar";
 import Badge from "@/app/components/ui/Badge";
+import { useSummaryJob, withSummaryJob } from "@/app/lib/summary-jobs";
+import { isSummaryRunning } from "@/app/lib/summary-progress";
+import { cancelSummary } from "@/app/lib/summary-cancel";
 import SummaryProgress from "@/app/components/Meeting/SummaryProgress";
 import Tooltip from "@/app/components/ui/Tooltip";
 
@@ -43,6 +46,10 @@ export default function MeetingCard({
   onToggleSelect, onOpen, onPrefetch, onReprocess, onFinalizeDraft,
   onMoveToTrash, onRestore, onDeleteForever, onRename
 }: MeetingCardProps) {
+  // Show "processing" the moment this tab starts a summary, and keep edits off until it ends.
+  const summaryJob = useSummaryJob(meeting.id);
+  const shown = withSummaryJob(meeting, summaryJob);
+  const summaryRunning = isSummaryRunning(shown);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(meeting.title);
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -172,7 +179,7 @@ export default function MeetingCard({
               <h3 className="min-w-0 break-words font-bold text-slate-800 sm:truncate" title={meeting.title}>
                 {meeting.title}
               </h3>
-              {onRename && (
+              {onRename && !summaryRunning && (
                 <Tooltip content="Đổi tên cuộc họp">
                   <button
                     type="button"
@@ -200,13 +207,15 @@ export default function MeetingCard({
             </span>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Badge status={meeting.status} />
+            <Badge status={shown.status} />
             {onRemoveBackup && backups?.map(backup => (
               <DraftCountdown key={backup.draft.id} backup={backup} onRemove={onRemoveBackup} />
             ))}
           </div>
-          {(meeting.status === MEETING_STATUS.SUMMARIZING || meeting.summaryProgress?.stage === "failed") && (
-            <SummaryProgress meeting={meeting} />
+          {(shown.status === MEETING_STATUS.SUMMARIZING || shown.summaryProgress?.stage === "failed") && (
+            <SummaryProgress meeting={shown}
+              onCancel={summaryRunning ? () => cancelSummary(shown).catch(() => false)
+                .finally(() => window.dispatchEvent(new Event("dashboard-refresh"))) : undefined} />
           )}
           {meeting.status === MEETING_STATUS.FAILED && meeting.errorMessage && (
             <p className="mt-1.5 text-xs text-red-600 truncate" title={meeting.errorMessage}>
@@ -216,7 +225,7 @@ export default function MeetingCard({
         </div>
 
         <div className="col-start-2 flex items-center gap-1 justify-self-end sm:col-start-auto" onClick={(e) => e.stopPropagation()}>
-          {currentTab === "all" && (REPROCESS_STATUS as readonly MeetingStatus[]).some(s => s === meeting.status) && (
+          {currentTab === "all" && !summaryRunning && (REPROCESS_STATUS as readonly MeetingStatus[]).some(s => s === meeting.status) && (
             <Tooltip content="Xử lý lại">
               <button onClick={onReprocess} className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors">
                 <RotateCcw className="w-4 h-4" />

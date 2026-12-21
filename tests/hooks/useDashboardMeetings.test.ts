@@ -56,6 +56,19 @@ it("shows one entry for a linked draft and its Meet activity, then replaces it w
   expect(result.current.meetings.map(m => m.id)).toEqual([activity.id]);
   expect(result.current.backups).toMatchObject([{ draft: { id: draft.id }, meetingId: activity.id }]);
 });
+it("keeps a saved recording as one card while it is being re-summarized, and keeps its local backup", async () => {
+  const draft = mockMeeting({ id: "cntt5-draft", userId: "u1", status: "draft", duration: 862 });
+  m.drafts.mockResolvedValue([draft]);
+  const notify = vi.fn();
+  const { result } = renderHook(() => useDashboardMeetings("u1", 0, notify));
+  await act(async () => m.resolve([mockMeeting({ id: "cntt5", userId: "u1", status: "summarizing", duration: 862,
+    recordingDraftId: draft.id, recordingSavedAt: Date.now(), audioUrl: "https://audio.test/cntt5" })]));
+  await waitFor(() => expect(m.drafts).toHaveBeenCalled());
+  expect(result.current.meetings.map(meeting => meeting.id)).toEqual(["cntt5"]);
+  expect(result.current.backups).toEqual([]);
+  expect(m.remove).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+});
 it("clears data and ignores old snapshots when switching accounts", async () => {
   const { result, rerender } = renderHook(({ uid }) => useDashboardMeetings(uid, 0, vi.fn()), { initialProps: { uid: "u1" } });
   await act(async () => m.resolve(snapshot("private")));

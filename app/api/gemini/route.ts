@@ -1,6 +1,6 @@
 // app/api/gemini/route.ts
 import { resolveSpeakerNames } from "@/app/lib/resolve-speaker-names";
-import { updateSummaryStage } from "@/app/lib/summary-progress-server";
+import { isSummaryOperationActive, updateSummaryStage } from "@/app/lib/summary-progress-server";
 import type { SummaryStage } from "@/app/lib/summary-progress";
 import { validWordSlots, validateWordEdits, wordFillPrompt, wordParagraphPrompt } from "@/app/lib/docx/wordFillPrompt";
 import { WORD_PLAN_RESPONSE_FORMAT, validateParagraphPlan } from "@/app/lib/docx/paragraphPlan";
@@ -90,7 +90,7 @@ async function generateWithRetry(prompt: string, model: string, mode: string, se
           : "UPSTREAM_ERROR";
         logDiagnostic("provider_error", diagnostic, { ...metadata, status: response.status, providerReason });
         logDiagnostic(bodyReadFailed ? "body_failure" : "body_complete", diagnostic, { ...metadata, status: response.status, durationMs: performance.now() - startedAt });
-        if (RETRYABLE_STATUS.has(response.status) && attempt < retries) {
+        if (RETRYABLE_STATUS.has(response.status) && attempt < retries && !signal?.aborted) {
           logRetry("http", response.status);
           await delay(1000 * Math.pow(2, attempt - 1));
           continue;
@@ -123,7 +123,7 @@ async function generateWithRetry(prompt: string, model: string, mode: string, se
         || error?.code === "ETIMEDOUT"
         || error?.code === "ENOTFOUND"
         || error?.cause?.code === "ECONNRESET";
-      if (attempt < retries && isNetworkErr) {
+      if (attempt < retries && isNetworkErr && !signal?.aborted) {
         logRetry("network");
         await delay(1000 * Math.pow(2, attempt - 1));
         continue;
@@ -135,7 +135,7 @@ async function generateWithRetry(prompt: string, model: string, mode: string, se
   throw new Error("Retry failed");
 }
 
-async function generateWithFallback(prompt: string, models: string[], mode: string, sessionId: string, requestId: string, apiKey: string) {
+async function generateWithFallback(prompt: string, models: string[], mode: string, sessionId: string, requestId: string, apiKey: string, signal?: AbortSignal) {
   const startedAt = performance.now();
   // Never log arbitrary client mode values or upstream error messages/bodies.
   const diagnostic = { requestId, mode: Object.prototype.hasOwnProperty.call(MODELS, mode) ? mode : "unknown" };
@@ -143,11 +143,12 @@ async function generateWithFallback(prompt: string, models: string[], mode: stri
   let lastError: unknown;
   for (const [index, model] of models.entries()) {
     try {
-      const content = await generateWithRetry(prompt, model, mode, sessionId, diagnostic, apiKey, mode === 'docx_fill' ? 1 : 3);
+      const content = await generateWithRetry(prompt, model, mode, sessionId, diagnostic, apiKey, mode === 'docx_fill' ? 1 : 3, signal);
       logDiagnostic("pipeline_complete", diagnostic, { outcome: "success", requestedModel: model, durationMs: performance.now() - startedAt });
       return content;
     } catch (error) {
       lastError = error;
+      if (signal?.aborted) break;
       if (mode === 'docx_fill' && [401,403].includes((error as {status?:number}).status||0)) break;
       const fallback = models[index + 1];
       if (fallback) {
@@ -159,6 +160,10 @@ async function generateWithFallback(prompt: string, models: string[], mode: stri
   throw lastError;
 }
 
+const SUMMARY_CANCEL_POLL_MS = 5_000;
+
+class SummaryCancelledError extends Error {}
+
 export async function POST(req: Request) {
   const requestId = crypto.randomUUID();
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
@@ -168,7 +173,10 @@ export async function POST(req: Request) {
   }
 
   let access: Awaited<ReturnType<typeof authorizeAiUsage>> | undefined;
-  let reportStage: (stage: SummaryStage) => Promise<void> = async () => {};
+  // Returns false once the user cancelled this summary (or a newer one replaced it).
+  let reportStage: (stage: SummaryStage) => Promise<boolean> = async () => true;
+  const cancel = new AbortController();
+  let stopWatching = () => {};
   try {
     let { text, mode, sessionId, aiMeeting, dateContext, previousSummary, departments, teams, question, history, templateStructure, meetingObjectives, placeholders, context, duration, createdAt, timeZone, wordSlots, summaryOperationId, wordPlanVersion } = await req.json();
     if (templateStructure !== undefined && (typeof templateStructure !== "string" || templateStructure.length > 100_000)) {
@@ -202,10 +210,25 @@ export async function POST(req: Request) {
     }
     if (mode === 'full' && inferredMeeting && typeof summaryOperationId === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(summaryOperationId)) {
       reportStage = async stage => {
-        try { await updateSummaryStage(inferredMeeting.id, auth.uid, summaryOperationId, stage); }
-        catch { console.warn('[gemini]', {event:'progress_update_failed',requestId}); }
+        try {
+          const active = await updateSummaryStage(inferredMeeting.id, auth.uid, summaryOperationId, stage);
+          if (active === false) cancel.abort();
+          return active !== false;
+        } catch {
+          console.warn('[gemini]', {event:'progress_update_failed',requestId});
+          return true;
+        }
       };
-      await reportStage('naming');
+      // Stop paying for generation when the user cancels, from this tab or another one.
+      req.signal?.addEventListener("abort", () => cancel.abort(), { once: true });
+      const meetingId = inferredMeeting.id;
+      const operationId = summaryOperationId;
+      const watcher = setInterval(() => {
+        void isSummaryOperationActive(meetingId, auth.uid, operationId)
+          .then(active => { if (!active) cancel.abort(); }, () => {});
+      }, SUMMARY_CANCEL_POLL_MS);
+      stopWatching = () => clearInterval(watcher);
+      if (!await reportStage('naming')) throw new SummaryCancelledError();
     }
     const complete = async (summary: string) => {
       return NextResponse.json({ summary });
@@ -422,6 +445,7 @@ export async function POST(req: Request) {
         const startedAt = performance.now();
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), SUMMARY_NAMING_TIMEOUT_MS);
+        cancel.signal.addEventListener("abort", () => controller.abort(), { once: true });
         const deadline = new Promise<string>(resolve => {
           controller.signal.addEventListener("abort", () => resolve(text), { once: true });
         });
@@ -556,13 +580,17 @@ export async function POST(req: Request) {
       `;
     }
 
-    await reportStage('generating');
-    const generated = stripCjk(await generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access.apiKey));
+    if (cancel.signal.aborted || !await reportStage('generating')) throw new SummaryCancelledError();
+    const generated = stripCjk(await generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access.apiKey,
+      mode === "full" ? cancel.signal : undefined));
     const summary = mode === "full" ? stripEvidenceReferences(generated) : generated;
-    await reportStage('saving');
+    if (cancel.signal.aborted || !await reportStage('saving')) throw new SummaryCancelledError();
     return await complete(summary);
 
   } catch (error: any) {
+    if (error instanceof SummaryCancelledError || cancel.signal.aborted) {
+      return NextResponse.json({ error: "Đã huỷ tóm tắt.", code: "SUMMARY_CANCELLED" }, { status: 409 });
+    }
     await reportStage('failed');
     console.error("[gemini]", { event: "route_failure", requestId });
     if (error instanceof AiAccountError) {
@@ -574,5 +602,7 @@ export async function POST(req: Request) {
       ? "Gemini API key riêng không hợp lệ, chưa có quyền dùng model hoặc hết hạn mức. Hãy kiểm tra key và project trong Thiết lập tài khoản. Hệ thống không chuyển sang key dùng chung."
       : "AI tạm thời không xử lý được. Vui lòng thử lại sau.";
     return NextResponse.json({ error: errorMessage, code: personal ? "PERSONAL_AI_ERROR" : "AI_UNAVAILABLE", settingsUrl: AI_SETTINGS_URL }, { status });
+  } finally {
+    stopWatching();
   }
 }

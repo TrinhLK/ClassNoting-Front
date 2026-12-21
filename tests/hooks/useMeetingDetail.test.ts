@@ -9,10 +9,13 @@ vi.mock("@/app/lib/minute-client", () => ({
 }));
 
 import { useMeetingDetail } from "@/app/hooks/useMeetingDetail";
+import { endSummaryJob, getSummaryJob } from "@/app/lib/summary-jobs";
 import type { MeetingTemplate } from "@/app/lib/templates";
 
 describe("useMeetingDetail — share + summarize hook", () => {
   beforeEach(() => {
+    const job = getSummaryJob(mockMeeting().id);
+    if (job) endSummaryJob(job);
     checkMeetingPremiumMock.mockReset();
     checkMeetingPremiumMock.mockResolvedValue({ ok: true, token: "share-token-xyz" });
   });
@@ -232,7 +235,7 @@ describe("useMeetingDetail — share + summarize hook", () => {
       expect(onSummarize.mock.calls[0][2]).toBe(template.structure);
     });
 
-    it("đóng template modal và gọi onBack sau summarize", () => {
+    it("đóng template modal, ở lại trang và báo đang xử lý ngay", () => {
       const meeting = mockMeeting();
       const onSummarize = vi.fn();
       const onBack = vi.fn();
@@ -252,7 +255,8 @@ describe("useMeetingDetail — share + summarize hook", () => {
       });
 
       expect(result.current.showTemplateModal).toBe(false);
-      expect(onBack).toHaveBeenCalledTimes(1);
+      expect(onBack).not.toHaveBeenCalled();
+      expect(getSummaryJob(meeting.id)?.templateName).toBe(template.name);
       expect(toast.info).toHaveBeenCalled();
     });
   });

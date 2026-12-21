@@ -5,12 +5,13 @@ import type { Meeting } from "../lib/db";
 import { checkMeetingPremium } from "../lib/minute-client";
 import type { MeetingTemplate } from "../lib/templates";
 import { meetingTemplateInstruction } from "../lib/templates";
+import { beginSummaryJob, endSummaryJob } from "../lib/summary-jobs";
 
 export type MeetingTab = "transcript" | "summary" | "chat" | "participants";
 
 export function useMeetingDetail(
   initialMeeting: Meeting,
-  onSummarize?: (m: Meeting, text: string, structure?: string, wordTemplate?: MeetingTemplate) => void,
+  onSummarize?: (m: Meeting, text: string, structure?: string, wordTemplate?: MeetingTemplate) => void | Promise<void>,
   onBack?: () => void,
   toast?: { success: (m: string) => void; info: (m: string) => void; error: (m: string) => void },
   loadFullMeeting?: (meeting: Meeting) => Promise<Meeting>,
@@ -46,16 +47,27 @@ export function useMeetingDetail(
   const handleSummarizeRequest = useCallback(async (template: MeetingTemplate) => {
     if (!onSummarize) return;
     setShowTemplateModal(false);
+    // Show "processing" and lock edits now, before the full transcript is loaded.
+    const job = beginSummaryJob(meeting.id, template.name);
+    if (!job) {
+      toast?.info("Đang tóm tắt cuộc họp này. Vui lòng đợi kết quả.");
+      return;
+    }
     try {
       const full = loadFullMeeting ? await loadFullMeeting(meeting) : meeting;
+      if (job.controller.signal.aborted) {
+        endSummaryJob(job);
+        toast?.info("Đã huỷ tóm tắt.");
+        return;
+      }
       const fullText = meetingEvidence(full, { includeEvidenceIds: false });
-      onSummarize(full, fullText, meetingTemplateInstruction(template), template);
       toast?.info(`Đang tóm tắt theo mẫu: ${template.name}...`);
-      onBack?.();
+      void onSummarize(full, fullText, meetingTemplateInstruction(template), template);
     } catch (error) {
+      endSummaryJob(job);
       toast?.error(error instanceof Error ? error.message : "Không thể tải đầy đủ nội dung cuộc họp");
     }
-  }, [meeting, onSummarize, toast, onBack, loadFullMeeting]);
+  }, [meeting, onSummarize, toast, loadFullMeeting]);
 
   return {
     meeting,

@@ -33,6 +33,9 @@ import Modal from "./ui/Modal";
 import Button from "./ui/Button";
 import { SHARED_TRANSCRIPT_WINDOW } from "../lib/shared-playback";
 import type { SharedPlaybackControls } from "../hooks/useSharedPlayback";
+import { useSummaryJob, withSummaryJob } from "../lib/summary-jobs";
+import { isSummaryRunning } from "../lib/summary-progress";
+import { cancelSummary } from "../lib/summary-cancel";
 
 const TemplateManagerModal = dynamic(() => import("./TemplateManagerModal"));
 const DocsFillModal = dynamic(() => import("./DocsFillModal"));
@@ -80,6 +83,18 @@ export default function MeetingDetailState({
     handleShare,
     handleSummarizeRequest,
   } = useMeetingDetail(initialMeeting, onSummarize, onBack, toast, readFullMeeting);
+
+  // While a summary runs (from this tab, another tab or before a reload) nothing can be edited.
+  const summaryJob = useSummaryJob(isReadOnly ? undefined : meeting.id);
+  const shownMeeting = withSummaryJob(meeting, summaryJob);
+  const locked = !isReadOnly && isSummaryRunning(shownMeeting);
+  const cancelRunningSummary = useCallback(async () => {
+    try {
+      await cancelSummary(shownMeeting);
+    } catch {
+      toast.error("Không huỷ được tóm tắt. Vui lòng thử lại.");
+    }
+  }, [shownMeeting, toast]);
 
   useEffect(() => {
     setHasReprocessBackup(getReprocessBackup(initialMeeting.id) !== null);
@@ -243,7 +258,7 @@ export default function MeetingDetailState({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 max-w-full flex-col bg-slate-50 font-sans text-slate-900">
-      {!isReadOnly && <RefinementControl meeting={meeting} onUpdate={updated => {
+      {!isReadOnly && <RefinementControl meeting={meeting} disabled={locked} onUpdate={updated => {
         setMeeting(updated);
         setHasFullTranscript(true);
       }} />}
@@ -265,8 +280,9 @@ export default function MeetingDetailState({
         <p className="mt-2 text-sm text-slate-600">Người có link sẽ xem được tên, thời gian có mặt, số bình luận và thời lượng phát biểu đã nhận diện nếu bật tùy chọn này.</p>
       </Modal>
       <MeetingHeader
-        meeting={meeting}
+        meeting={shownMeeting}
         isReadOnly={isReadOnly}
+        locked={locked}
         canUsePremium={canUsePremium}
         showTemplateBtn={!!onSummarize}
         onBack={onBack}
@@ -283,7 +299,12 @@ export default function MeetingDetailState({
         formatDuration={formatDuration}
       />
 
-      {!isReadOnly && <div className="mx-3 shrink-0 md:mx-8"><SummaryProgress meeting={meeting} compactCompleted /></div>}
+      {!isReadOnly && <div className="mx-3 shrink-0 md:mx-8">
+        <SummaryProgress meeting={shownMeeting} compactCompleted onCancel={locked ? cancelRunningSummary : undefined} />
+        {locked && <p role="note" className="mt-1 text-xs text-slate-600">
+          Cuộc họp đang được tóm tắt nên tạm khoá chỉnh sửa. Bạn vẫn có thể xem, nghe và tải xuống.
+        </p>}
+      </div>}
       {!isReadOnly && meeting.summaryNeedsReview && meeting.summary && (
         <p className="mx-4 md:mx-8 mt-2 text-sm text-amber-700">
           Biên bản hiện tại được tạo trước lần cập nhật transcript hoặc người nói. Hãy tóm tắt lại để đồng bộ nội dung.
@@ -323,9 +344,10 @@ export default function MeetingDetailState({
           {!!onSummarize && (
             <button
               onClick={() => setShowTemplateModal(true)}
+              disabled={locked}
               title="Tóm tắt lại"
               aria-label="Tóm tắt lại"
-              className="flex items-center justify-center gap-1.5 px-2.5 py-2 text-orange-700 bg-orange-50 hover:bg-orange-100 active:bg-orange-200 border border-orange-200 rounded-lg text-sm font-medium transition-colors min-w-0"
+              className="flex items-center justify-center gap-1.5 px-2.5 py-2 disabled:cursor-not-allowed disabled:opacity-50 text-orange-700 bg-orange-50 hover:bg-orange-100 active:bg-orange-200 border border-orange-200 rounded-lg text-sm font-medium transition-colors min-w-0"
             >
               <Sparkles className="w-4 h-4 shrink-0" />
               <span className="truncate">Tóm tắt lại</span>
@@ -333,9 +355,10 @@ export default function MeetingDetailState({
           )}
           <button
             onClick={() => setShowDocsFill(true)}
+            disabled={locked}
             title="Tạo từ template"
             aria-label="Tạo từ template"
-            className="flex items-center justify-center gap-1.5 px-2.5 py-2 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 border border-indigo-200 rounded-lg text-sm font-medium transition-colors min-w-0"
+            className="flex items-center justify-center gap-1.5 px-2.5 py-2 disabled:cursor-not-allowed disabled:opacity-50 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 border border-indigo-200 rounded-lg text-sm font-medium transition-colors min-w-0"
           >
             <FileIcon className="w-4 h-4 shrink-0" />
             <span className="truncate">Tạo từ template</span>
@@ -447,7 +470,7 @@ export default function MeetingDetailState({
                       onTogglePlay={togglePlay}
                       onSeek={seekInTranscript}
                       onTextChange={() => {}}
-                      onRenameSpeaker={isReadOnly ? undefined : async (id, name) => {
+                      onRenameSpeaker={isReadOnly || locked ? undefined : async (id, name) => {
                         try {
                           const updated = { ...meeting, speakers: speakers.map(s => s.id === id ? { ...s, name } : s) };
                           if (paging) await updateMeetingProcess(meeting.id, { speakers: updated.speakers });
@@ -473,9 +496,9 @@ export default function MeetingDetailState({
 
         {/* Summary Panel */}
         <SummaryPanel
-          meeting={meeting}
+          meeting={shownMeeting}
           partialTranscript={!!sharedPlayback && (meeting.contentPaged || sharedPlayback.pageCount > 1)}
-          isReadOnly={isReadOnly}
+          isReadOnly={isReadOnly || locked}
           activeTab={activeTab}
           onEdit={onEdit}
           onScrollToSegment={handleScrollToSegment}
@@ -505,8 +528,8 @@ export default function MeetingDetailState({
         formatTimeCode={formatTime}
       />
 
-      {showTemplateModal && canUsePremium && <TemplateManagerModal
-        isOpen={showTemplateModal && canUsePremium}
+      {showTemplateModal && canUsePremium && !locked && <TemplateManagerModal
+        isOpen={showTemplateModal && canUsePremium && !locked}
         onClose={() => setShowTemplateModal(false)}
         onSelectTemplate={(template: MeetingTemplate) => {
           handleSummarizeRequest(template);
@@ -516,8 +539,8 @@ export default function MeetingDetailState({
         actionIcon="sparkles"
       />}
 
-      {showDocsFill && canUsePremium && <DocsFillModal
-        isOpen={showDocsFill && canUsePremium}
+      {showDocsFill && canUsePremium && !locked && <DocsFillModal
+        isOpen={showDocsFill && canUsePremium && !locked}
         onClose={() => setShowDocsFill(false)}
         context={{
           aiMeeting: { kind: "meeting", id: meeting.id },

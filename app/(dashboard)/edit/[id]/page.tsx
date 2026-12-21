@@ -5,12 +5,15 @@ import { getMeetingById, Meeting } from "@/app/lib/db";
 import { resolveAudioUrl } from "@/app/lib/utils/audio";
 import { useSummarize } from "@/app/hooks/useSummarize";
 import EditorState from "@/app/components/EditorState";
+import { useSummaryJob } from "@/app/lib/summary-jobs";
+import { isSummaryRunning } from "@/app/lib/summary-progress";
 
 export default function EditPage() {
   const params = useParams();
   const router = useRouter();
   const meetingId = params?.id as string;
   const summarize = useSummarize();
+  const summaryJob = useSummaryJob(meetingId);
 
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const [audioUrl, setAudioUrl] = useState("");
@@ -76,6 +79,22 @@ export default function EditPage() {
           className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors"
         >
           Về Dashboard
+        </button>
+      </div>
+    );
+  }
+
+  if (summaryJob || isSummaryRunning(meeting)) {
+    return (
+      <div className="h-full flex flex-col items-center justify-center gap-4 p-4 text-center">
+        <p role="status" className="max-w-md text-slate-600">
+          Cuộc họp đang được tóm tắt nên tạm khoá chỉnh sửa. Hãy chờ xong hoặc huỷ tóm tắt trong trang cuộc họp.
+        </p>
+        <button
+          onClick={() => router.push(`/meeting/${encodeURIComponent(meetingId)}`)}
+          className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors"
+        >
+          Mở cuộc họp
         </button>
       </div>
     );
