@@ -3,9 +3,15 @@ import type { DraftMeta } from "./indexedDB";
 
 export const DRAFT_RETENTION_MS = 12 * 60 * 60 * 1000;
 
-export function isSavedDraft(draft: DraftMeta, meeting: Meeting) {
+/**
+ * Whether the local draft is already saved as this cloud meeting. `whileSummarizing` also
+ * accepts a saved meeting that is being re-summarized: it must not reappear as a separate
+ * draft card, but its local backup is only cleaned up once the meeting is completed again.
+ */
+export function isSavedDraft(draft: DraftMeta, meeting: Meeting, { whileSummarizing = false } = {}) {
+  const saved = meeting.status === "completed" || (whileSummarizing && meeting.status === "summarizing");
   if (draft.status !== "draft" || draft.userId !== meeting.userId || meeting.isDeleted
-    || meeting.isMinuteOnly || meeting.status !== "completed" || !meeting.audioUrl) return false;
+    || meeting.isMinuteOnly || !saved || !meeting.audioUrl) return false;
   if (draft.audioUrl && draft.audioUrl === meeting.audioUrl) return true;
   if (meeting.recordingDraftId) return meeting.recordingDraftId === draft.id;
   if (draft.id === meeting.id) return true;

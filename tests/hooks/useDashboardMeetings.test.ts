@@ -137,3 +137,16 @@ it("recognizes legacy audio with the same timeline and multiple matching transcr
   await waitFor(() => expect(result.current.backups[0]?.meetingId).toBe(meeting.id));
   expect(result.current.meetings).toEqual([projected]);
 });
+it("keeps a saved recording as one card while it is being re-summarized, and keeps its local backup", async () => {
+  const draft = mockMeeting({ id: "cntt5-draft", userId: "u1", status: "draft", duration: 862 });
+  m.drafts.mockResolvedValue([draft]);
+  const notify = vi.fn();
+  const { result } = renderHook(() => useDashboardMeetings("u1", 0, notify));
+  await act(async () => m.resolve([mockMeeting({ id: "cntt5", userId: "u1", status: "summarizing", duration: 862,
+    recordingDraftId: draft.id, recordingSavedAt: Date.now(), audioUrl: "https://audio.test/cntt5" })]));
+  await waitFor(() => expect(m.drafts).toHaveBeenCalled());
+  expect(result.current.meetings.map(meeting => meeting.id)).toEqual(["cntt5"]);
+  expect(result.current.backups).toEqual([]);
+  expect(m.remove).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+});

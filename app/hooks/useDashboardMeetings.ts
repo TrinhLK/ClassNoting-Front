@@ -39,7 +39,9 @@ export function useDashboardMeetings(uid: string | undefined, refreshSignal: num
       });
       const meeting = matches.length === 1 ? matches[0] : undefined;
       if (!meeting) {
-        pending.push(draft);
+        // A saved meeting being re-summarized keeps its single card: the draft stays hidden.
+        const summarizing = cloud.current.some(item => isSavedDraft(draft, item, { whileSummarizing: true }));
+        if (!summarizing) pending.push(draft);
         continue;
       }
       const savedAt = meeting.recordingSavedAt;
@@ -167,7 +169,7 @@ export function useDashboardMeetings(uid: string | undefined, refreshSignal: num
       drafts.current = items;
       publish();
       void loadDraftEvidence(uid);
-      const unsaved = items.filter(draft => !cloud.current.some(meeting => isSavedDraft(draft, meeting)));
+      const unsaved = items.filter(draft => !cloud.current.some(meeting => isSavedDraft(draft, meeting, { whileSummarizing: true })));
       if (unsaved.length) notify.current?.(unsaved.length);
     }).catch(err => console.warn("Không thể đọc bản nháp trên máy", err));
     return () => { active = false; };
