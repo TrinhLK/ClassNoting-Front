@@ -37,10 +37,14 @@ interface SendTaskEmailResult {
  */
 export type AiMeetingScope = { kind: "meeting" | "live" | "extension"; id: string };
 
-export async function postGemini(body: Record<string, unknown> & { sessionId: string }, timeoutMs = 420_000): Promise<any> {
+export async function postGemini(body: Record<string, unknown> & { sessionId: string }, timeoutMs = 420_000, signal?: AbortSignal): Promise<any> {
   if (!isValidAiSessionId(body.sessionId)) throw new Error("Invalid or missing sessionId");
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  // The caller can cancel too (e.g. the user stops a summary).
+  const stop = () => controller.abort();
+  if (signal?.aborted) stop();
+  signal?.addEventListener("abort", stop, { once: true });
 
   try {
     const token = await auth.currentUser?.getIdToken();
@@ -83,7 +87,10 @@ export async function postGemini(body: Record<string, unknown> & { sessionId: st
       console.error('[gemini] timeout after', timeoutMs, 'ms, mode:', body.mode);
     }
     throw e;
-  } finally { clearTimeout(timeoutId); }
+  } finally {
+    clearTimeout(timeoutId);
+    signal?.removeEventListener("abort", stop);
+  }
 }
 
 // Gửi email phân công nhiệm vụ (bắt buộc kèm Firebase ID token)
@@ -182,7 +189,8 @@ export const requestSummary = async (
   objectives?: string,
   createdAt?: number,
   duration?: number,
-  summaryOperationId?: string
+  summaryOperationId?: string,
+  signal?: AbortSignal
 ): Promise<string> => {
   try {
     const data = await postGemini({
@@ -195,7 +203,7 @@ export const requestSummary = async (
       duration: duration,
       timeZone: getLocalReportTimeZone(),
       summaryOperationId,
-    });
+    }, undefined, signal);
 
     if (data.summary) {
       return data.summary;

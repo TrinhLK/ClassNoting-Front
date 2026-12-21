@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import type { User } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
@@ -12,6 +12,7 @@ import { meetingExtensionSessionId } from "@/app/lib/meeting-extension";
 import { useMeetingPlayback } from "@/app/hooks/useSharedPlayback";
 import { useSummarize } from "@/app/hooks/useSummarize";
 import MeetingDetailState from "@/app/components/MeetingDetailState";
+import { getSummaryJob, useSummaryJob } from "@/app/lib/summary-jobs";
 
 export default function MeetingDetailPage() {
   const meetingId = useParams<{ id: string }>()?.id;
@@ -46,10 +47,35 @@ function OwnerMeetingPage({ id, user }: { id: string; user: User }) {
     return () => { active = false; };
   }, [id, user, attempt]);
 
-  const watchActive = meeting && isActiveStatus(meeting.status);
+  // A summary started in this tab counts as active from the click, before the server knows.
+  const job = useSummaryJob(id);
+  const watchActive = !!meeting && (isActiveStatus(meeting.status) || !!job);
+  const reloading = useRef(false);
+  const reload = useCallback((fallback?: Meeting) => {
+    if (reloading.current) return;
+    reloading.current = true;
+    void readOwnerMeetingView(user, id, true).then(updated => {
+      if (!updated) return;
+      setMeeting(updated);
+      setTranscriptRevision(value => value + 1);
+    }).catch(() => {
+      if (fallback) setMeeting(current => current && { ...current, status: fallback.status,
+        summaryProgress: fallback.summaryProgress, summary: fallback.summary, errorMessage: fallback.errorMessage });
+    }).finally(() => { reloading.current = false; });
+  }, [id, user]);
+
+  // When this tab's summary finishes or is cancelled, show the saved result.
+  const hadJob = useRef(false);
+  useEffect(() => {
+    if (job) hadJob.current = true;
+    else if (hadJob.current) {
+      hadJob.current = false;
+      reload();
+    }
+  }, [job, reload]);
+
   useEffect(() => {
     if (!watchActive) return;
-    let active = true;
     const stop = onSnapshot(doc(db, "meetings", id), { includeMetadataChanges: true }, snapshot => {
       if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
       const data = snapshot.data() as Meeting | undefined;
@@ -58,18 +84,20 @@ function OwnerMeetingPage({ id, user }: { id: string; user: User }) {
         setMeeting(current => current && { ...current, status: data.status, summaryProgress: data.summaryProgress });
         return;
       }
+      const local = getSummaryJob(id);
+      if (local) {
+        // Cancelled from another tab: stop this tab's request too.
+        if (data.summaryProgress?.operationId === local.operationId && data.summaryProgress.stage === "cancelled") {
+          local.controller.abort();
+        }
+        // Otherwise this tab is still starting its summary and the server has not seen it yet.
+        return;
+      }
       stop();
-      void readOwnerMeetingView(user, id, true).then(updated => {
-        if (!active || !updated) return;
-        setMeeting(updated);
-        setTranscriptRevision(value => value + 1);
-      }).catch(() => {
-        if (active) setMeeting(current => current && { ...current, status: data.status,
-          summaryProgress: data.summaryProgress, summary: data.summary, errorMessage: data.errorMessage });
-      });
+      reload(data);
     }, () => { /* Keep the current view usable during connection loss. */ });
-    return () => { active = false; stop(); };
-  }, [id, user, watchActive]);
+    return () => { stop(); };
+  }, [id, user, watchActive, reload]);
 
   if (error || meeting === null) {
     return (
