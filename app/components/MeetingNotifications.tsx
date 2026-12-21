@@ -23,7 +23,7 @@ export default function MeetingNotifications({ user }: { user: User }) {
   const [saving, setSaving] = useState(false);
   const [position, setPosition] = useState({ top: 0, left: 12, width: 320 });
   const version = useRef(0);
-  const pending = useRef(false);
+  const pending = useRef<Promise<void> | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -118,10 +118,19 @@ export default function MeetingNotifications({ user }: { user: User }) {
   const selectedUnread = selected.filter(id => unreadIds.includes(id));
   const allVisibleSelected = unreadIds.length > 0 && selectedUnread.length === unreadIds.length;
 
-  async function markRead(ids: string[] | "all") {
-    if (pending.current) return;
-    pending.current = true;
+  function markRead(ids: string[] | "all") {
     setSaving(true);
+    const write = () => writeReadStatus(ids);
+    const job = pending.current ? pending.current.then(write) : write();
+    pending.current = job;
+    void job.finally(() => {
+      if (pending.current !== job) return;
+      pending.current = null;
+      setSaving(false);
+    });
+  }
+
+  async function writeReadStatus(ids: string[] | "all") {
     setError("");
     const applyLocal = (ids: string[], readAt: number) => {
       const set = new Set(ids);
@@ -151,9 +160,6 @@ export default function MeetingNotifications({ user }: { user: User }) {
       }
     } catch (error) {
       setError(error instanceof Error ? error.message : "Chưa đánh dấu được thông báo. Hãy thử lại.");
-    } finally {
-      pending.current = false;
-      setSaving(false);
     }
   }
 
@@ -200,7 +206,10 @@ export default function MeetingNotifications({ user }: { user: User }) {
                 <input type="checkbox" aria-label={`Chọn thông báo ${meetingActions[notice.action]} · ${notice.meetingTitle}`}
                   checked={selectedUnread.includes(notice.id)} disabled={saving || !!notice.readAt}
                   onChange={() => setSelected(previous => previous.includes(notice.id) ? previous.filter(id => id !== notice.id) : [...previous, notice.id])} />
-                <button type="button" className="min-w-0 flex-1 py-3 text-left hover:underline" onClick={() => setDetailId(notice.id)}>
+                <button type="button" className="min-w-0 flex-1 py-3 text-left hover:underline" onClick={() => {
+                  setDetailId(notice.id);
+                  if (!notice.readAt) markRead([notice.id]);
+                }}>
                   <span className={`block truncate text-sm text-slate-900 ${notice.readAt ? "" : "font-semibold"}`}>{meetingActions[notice.action]} · {notice.meetingTitle}</span>
                   <span className="mt-0.5 block text-xs text-slate-500">{formatNoticeTime(notice.createdAt)} · {notice.readAt ? "Đã đọc" : "Chưa đọc"}</span>
                 </button>

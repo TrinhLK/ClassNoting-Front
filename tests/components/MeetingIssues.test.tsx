@@ -27,8 +27,9 @@ const notices = [
 
 beforeEach(() => mock.request.mockReset());
 
-it("opens the bell list and shows guidance and reporting only for the opened notification", async () => {
-  mock.request.mockResolvedValueOnce({ items: notices, nextCursor: null, readThrough: 0 });
+it("opens a notification, marks it read, and shows its guidance and reporting", async () => {
+  mock.request.mockResolvedValueOnce({ items: [notices[0]], nextCursor: null, readThrough: 0 })
+    .mockResolvedValueOnce({ readAt: notices[0].createdAt + 1 });
   render(<MeetingNotifications user={user} />);
   fireEvent.click(screen.getByRole("button", { name: "Thông báo" }));
   const first = await screen.findByRole("button", { name: /Tóm tắt cuộc họp · CLC1.*Chưa đọc/ });
@@ -39,8 +40,33 @@ it("opens the bell list and shows guidance and reporting only for the opened not
   expect(screen.getByText("Gợi ý xử lý")).toBeInTheDocument();
   expect(screen.getByText(/Chờ mọi thao tác sửa transcript/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Báo lỗi" })).toHaveAttribute("href", `/meeting/test-meeting?reportError=${id}`);
+  expect(await screen.findByText(/ · Đã đọc/)).toBeInTheDocument();
+  expect(screen.queryByLabelText("Có thông báo chưa đọc")).toBeNull();
+  expect(mock.request).toHaveBeenLastCalledWith(user, "/api/notifications", {
+    method: "PATCH", body: JSON.stringify({ ids: [id] }),
+  });
   fireEvent.click(screen.getByRole("button", { name: "Quay lại danh sách thông báo" }));
   expect(screen.queryByText("Gợi ý xử lý")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Tóm tắt cuộc họp · CLC1.*Đã đọc/ }));
+  expect(mock.request).toHaveBeenCalledTimes(2);
+});
+
+it("marks a second notification opened while the first read update is pending", async () => {
+  let finishFirst!: (value: { readAt: number }) => void;
+  const readAt = notices[0].createdAt + 1;
+  mock.request.mockResolvedValueOnce({ items: notices, nextCursor: null, readThrough: 0 })
+    .mockReturnValueOnce(new Promise(resolve => { finishFirst = resolve; }))
+    .mockResolvedValueOnce({ readAt });
+  render(<MeetingNotifications user={user} />);
+  fireEvent.click(screen.getByRole("button", { name: "Thông báo" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Tóm tắt cuộc họp · CLC1.*Chưa đọc/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Quay lại danh sách thông báo" }));
+  fireEvent.click(screen.getByRole("button", { name: /Tóm tắt cuộc họp · CLC2.*Chưa đọc/ }));
+  finishFirst({ readAt });
+  expect(await screen.findByText(/ · Đã đọc/)).toBeInTheDocument();
+  expect(mock.request.mock.calls.slice(1).map(([, , init]) => JSON.parse(init.body))).toEqual([
+    { ids: [id] }, { ids: [secondId] },
+  ]);
 });
 
 it("marks one, several, and all notifications, including history outside the loaded page", async () => {
