@@ -125,7 +125,7 @@ export async function finishFreeMeeting(uid: string, meetingId: string, requestI
   });
 }
 
-export async function authorizeAiUsage(uid: string, scope: unknown) {
+export async function authorizeAiUsage(uid: string, scope: unknown, requireGemini = true) {
   try {
     await requirePremiumMinutes(uid);
   } catch (error) {
@@ -141,6 +141,6 @@ export async function authorizeAiUsage(uid: string, scope: unknown) {
   await Promise.all(scopes.map(item => canonicalAiMeeting(uid, item)));
   const personalKey = await getGeminiKey(uid);
   const apiKey = personalKey || process.env.GOOGLE_AI_API_KEY;
-  if (!apiKey) throw new AiAccountError("AI_CONFIG", "AI hệ thống chưa được cấu hình. Bạn có thể thêm Gemini API key riêng.", 503);
+  if (!apiKey && requireGemini) throw new AiAccountError("AI_CONFIG", "AI hệ thống chưa được cấu hình. Bạn có thể thêm Gemini API key riêng.", 503);
   return { apiKey, personal: !!personalKey };
 }

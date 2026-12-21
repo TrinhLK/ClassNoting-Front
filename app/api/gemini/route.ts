@@ -9,7 +9,7 @@ import { parseAiJson } from "@/app/lib/json-parser";
 import { isValidAiSessionId } from "@/app/lib/ai-session";
 import { verifyExtensionAuth } from "@/app/lib/extension-auth";
 import { authorizeAiUsage, AiAccountError, AI_SETTINGS_URL, type AiMeetingScope } from "@/app/lib/ai-account";
-import { reserveModelCall } from "@/app/lib/ai-execution";
+import { reserveModelCall, SUMMARY_JOB_MS } from "@/app/lib/ai-execution";
 import { createSecureSummary, type ModelTask } from "@/app/lib/secure-summary";
 import { qwenInsight, qwenSummary } from "@/app/lib/qwen-summary";
 import { getAdminDb } from "@/app/lib/firebase-admin";
@@ -85,6 +85,7 @@ function tokenUsage(usage: any) {
 
 async function generate(task: ModelTask, mode: keyof typeof MODELS, requestId: string,
   access: Awaited<ReturnType<typeof authorizeAiUsage>>, uid: string, room: string | undefined, signal: AbortSignal) {
+  if (!access.apiKey) throw new AiAccountError("AI_CONFIG", "Gemini dự phòng chưa được cấu hình.", 503);
   const diagnostic = { requestId, mode };
   const maxTokens = mode === "segment" ? 1000 : mode === "full" ? 10000 : mode === "docx_fill" ? 8192 : mode === "speaker_names" ? 4096 : 6000;
   const body = {
@@ -195,13 +196,18 @@ export async function POST(req: Request) {
       || !isValidAiSessionId(scope.id) || sessionId !== `summary-${scope.id}`)) {
       throw new AiAccountError("AI_MEETING_REQUIRED", "Cần chọn cuộc họp hợp lệ để tóm tắt.");
     }
-    access = await authorizeAiUsage(auth.uid, scope);
-    const signal = AbortSignal.any([req.signal, AbortSignal.timeout(mode === "full" ? 180000 : 90000)]);
+    const useQwen = (mode === "segment" || mode === "full") && process.env.QWEN_SUMMARIES_ENABLED === "true";
+    access = await authorizeAiUsage(auth.uid, scope, !useQwen);
+    const signal = AbortSignal.any([req.signal, AbortSignal.timeout(mode === "full" ? SUMMARY_JOB_MS : 90000)]);
     const room = scope && !Array.isArray(scope) && isValidAiSessionId(scope.id) ? scope.id : undefined;
     const quotaRoom = room && mode === "segment" ? `live-insights:${room}` : room;
     const execute = (task: ModelTask) => generate(task, mode as keyof typeof MODELS, requestId, access!, auth.uid, quotaRoom, signal);
-    const preferred = mode === "segment" || mode === "full" ? qwenSummary(mode, requestId, signal,
-      (bytes, tokens) => reserveModelCall(auth.uid, false, bytes, tokens, quotaRoom, "qwen")) : undefined;
+    let qwenAdmitted = false;
+    const preferred = useQwen ? qwenSummary(mode, requestId, signal, async (bytes, tokens) => {
+      if (qwenAdmitted) return;
+      await reserveModelCall(auth.uid, false, bytes, tokens, quotaRoom, "qwen");
+      qwenAdmitted = true;
+    }) : undefined;
     const generateText = (prompt: string) => execute({ system: dataOnly, data: prompt });
     const complete = (summary: string) => NextResponse.json({ summary }, { headers: { "Cache-Control": "private, no-store" } });
 

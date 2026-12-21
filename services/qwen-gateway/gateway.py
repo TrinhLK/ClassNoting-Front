@@ -155,8 +155,14 @@ class ChatHandler(BaseHTTPRequestHandler):
             if error.code in (400, 413, 422):
                 return self.fail(error.code, "The model rejected the input. Check the context and output length.")
             return self.fail(503, "The model is temporarily unavailable.", 15)
-        except (URLError, TimeoutError, ValueError):
-            return self.fail(503, "The model did not return a valid response in time.", 15)
+        except TimeoutError:
+            return self.fail(504, "The model did not return a response in time.")
+        except URLError as error:
+            if isinstance(error.reason, TimeoutError):
+                return self.fail(504, "The model did not return a response in time.")
+            return self.fail(503, "The model is temporarily unavailable.", 15)
+        except ValueError:
+            return self.fail(422, "The model did not return a valid response.")
 
 
 if __name__ == "__main__":

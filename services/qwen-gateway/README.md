@@ -18,9 +18,9 @@ Gateway chạy một tác vụ suy luận và nhận tối đa hai tác vụ đ�
 
 **Qwen4 là model ưu tiên cho Live Insights và Tóm tắt lại khi Worker có `QWEN_SUMMARIES_ENABLED=true`. Gemini là dự phòng cho cả hai luồng.** Khi biến này bị tắt hoặc thiếu cấu hình Qwen4, Worker xử lý trực tiếp qua Gemini. Các tác vụ AI khác vẫn đi theo cấu hình riêng hiện có.
 
-- Live Insights thử Qwen4 trong tối đa 35 giây. Khi endpoint lỗi, quá tải, quá hạn hoặc trả nội dung không hợp lệ, Worker gửi lại đoạn cần tóm tắt cho Gemini.
-- Tóm tắt lại chia nguồn theo số byte, kể cả transcript phân trang và bình luận. Nếu nguồn vừa tối đa 4 phần Qwen4, Worker thử Qwen4 trong tổng cộng 65 giây và dùng Gemini khi lượt thử thất bại. Với transcript dài hơn, Worker thử Qwen4 cho phần đầu đồng thời gửi các phần còn lại tuần tự cho Gemini. Nếu lượt Qwen4 thất bại, Gemini xử lý thêm phần đầu. Worker ghép các phần đã kiểm tra trích dẫn theo mốc thời gian gốc và chỉ ghi biên bản sau khi hoàn thành toàn bộ các phần.
-- Worker dùng hạn mức riêng cho Qwen4 để một lần gọi dự phòng không bị tính vào hạn mức Qwen4. Log `[qwen-summary]` ghi mã yêu cầu, luồng, thời gian và lý do chuyển sang Gemini. Transcript, nội dung biên bản và khóa truy cập nằm ngoài log này.
+- Live Insights thử Qwen4 trong tối đa 35 giây. Khi VPS bận, giao diện chờ trước khi thử lại. Worker chỉ dùng Gemini nếu kết nối Qwen4 không hoạt động hoặc dịch vụ báo không khả dụng. Lỗi dữ liệu, xác thực hoặc hết thời gian suy luận được báo riêng.
+- Tóm tắt lại chia theo số byte và gửi tuần tự toàn bộ nguồn cho Qwen4, tối đa 60 phần trong một lượt. Đoạn quá thời gian suy luận được chia nhỏ và thử lại một lần. Giao diện hiện phần đang xử lý. Worker ghép theo mốc thời gian gốc và chỉ lưu khi nhận đủ các phần. Lượt tóm tắt chờ tối đa 20 phút và cần giữ phiên đang mở. Khi dịch vụ Qwen4 mất kết nối, Gemini xử lý dự phòng toàn bộ nguồn.
+- Số dư phút dùng để cấp quyền cho tính năng AI. Trần đơn vị theo ngày chỉ áp dụng cho lượt gọi Gemini. Qwen4 vẫn có giới hạn lượt gửi theo phút và hàng đợi trên VPS. Log `[qwen-summary]` ghi mã yêu cầu, luồng, thời gian và lý do chuyển sang Gemini. Transcript, nội dung biên bản và khóa truy cập nằm ngoài log này.
 - Chạy `npm test -- tests/api/qwen-summary.test.ts` để kiểm tra hai luồng. Trước khi bật trên production, kiểm thử endpoint bằng transcript giả lập và xác nhận Cloudflare Tunnel sử dụng token kết nối hiện hành. Tắt `QWEN_SUMMARIES_ENABLED` để chuyển cả hai luồng về Gemini.
 
 ## Dịch vụ trên VPS

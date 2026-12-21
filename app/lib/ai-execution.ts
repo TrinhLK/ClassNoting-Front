@@ -3,6 +3,7 @@ import { getAdminDb } from "./firebase-admin";
 import { AiAccountError } from "./ai-account";
 
 const MEETING_DAILY_UNITS = 2_000_000;
+export const SUMMARY_JOB_MS = 20 * 60_000;
 const digest = (input: string) => createHash("sha256").update(input).digest("hex");
 function limit(value: string | undefined, fallback: number) {
   const number = Number(value);
@@ -11,7 +12,7 @@ function limit(value: string | undefined, fallback: number) {
 
 export async function reserveModelCall(uid: string, personal: boolean, bytes: number, outputTokens: number,
   room?: string, provider: "gemini" | "qwen" = "gemini") {
-  if (!personal && process.env.GEMINI_SYSTEM_DISABLED === "1") {
+  if (provider === "gemini" && !personal && process.env.GEMINI_SYSTEM_DISABLED === "1") {
     throw new AiAccountError("AI_SYSTEM_PAUSED", "AI dùng chung đang tạm dừng. Anh có thể dùng key Gemini riêng.", 503);
   }
   // A conservative reservation in token-equivalent units. Failed or uncertain calls keep the reservation.
@@ -35,7 +36,7 @@ export async function reserveModelCall(uid: string, personal: boolean, bytes: nu
       const data = snapshots[index].data();
       const calls = data?.minute === minute ? Number(data.calls) || 0 : 0;
       const used = data?.day === day ? Number(data.units) || 0 : 0;
-      if (used + units > entry.daily) {
+      if (provider === "gemini" && used + units > entry.daily) {
         throw new AiAccountError("AI_DAILY_LIMIT", "Đã đạt hạn mức AI trong ngày.", 429, (day + 1) * 86_400_000);
       }
       if (calls >= entry.perMinute) {
@@ -58,7 +59,7 @@ export async function acquireSummary(uid: string, scope: string, fingerprint: st
       throw new AiAccountError("AI_MEETING_BUSY", current.running
         ? "Cuộc họp đang được tóm tắt." : "Yêu cầu này vừa hoàn tất. Hãy mở lại biên bản để xem kết quả.", 409);
     }
-    tx.set(ref, { lease, fingerprint, operationId, running: true, expiresAt: now + 300_000 });
+    tx.set(ref, { lease, fingerprint, operationId, running: true, expiresAt: now + SUMMARY_JOB_MS + 60_000 });
   });
   return async (completed: boolean) => {
     await db.runTransaction(async tx => {

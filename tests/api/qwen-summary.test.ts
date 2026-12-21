@@ -62,7 +62,7 @@ it.each([source, "KHONG_CO_Y_MOI"])("serves live insight from Qwen: %s", async c
   expect(await response.json()).toEqual({ summary: content });
   expect(calls()).toEqual([qwenUrl]);
   expect(fetchMock.mock.calls[0][1]).toMatchObject({
-    redirect: "error",
+    redirect: "manual",
     headers: { "CF-Access-Client-Id": "test-id", "CF-Access-Client-Secret": "test-secret", "User-Agent": "EzNoting-Qwen4/1.0" },
   });
   expect(fetchMock.mock.calls[0][1].headers.Authorization).toBeUndefined();
@@ -70,23 +70,29 @@ it.each([source, "KHONG_CO_Y_MOI"])("serves live insight from Qwen: %s", async c
   expect(JSON.parse(requestBody().messages[1].content)).toEqual({ text: source, previousSummary: live.previousSummary });
 });
 
-it.each([401, 429, 503])("falls back for live insight when Qwen returns %i", async status => {
+it.each([502, 503, 521])("falls back for live insight when Qwen returns %i", async status => {
   fetchMock.mockResolvedValueOnce(new Response("provider error", { status })).mockResolvedValueOnce(completion(fallbackText));
   expect(await (await POST(makeRequest(live))).json()).toEqual({ summary: fallbackText });
   expect(calls()).toEqual([qwenUrl, geminiUrl]);
   expect(fetchMock.mock.calls[1][1].headers).toEqual({ "Content-Type": "application/json", Authorization: "Bearer private-gemini-key" });
 });
 
-it("falls back for live insight when Qwen exceeds its deadline", async () => {
+it.each([401, 429, 504, 524])("does not fall back for live insight when Qwen returns %i", async status => {
+  fetchMock.mockResolvedValueOnce(new Response("", { status }));
+  expect((await POST(makeRequest(live))).status).toBe(status === 401 ? 422 : status === 524 ? 504 : status);
+  expect(calls()).toEqual([qwenUrl]);
+});
+
+it("reports a Qwen deadline without sending live insight to Gemini", async () => {
   const timeout = AbortSignal.timeout.bind(AbortSignal);
   const qwenDeadline = new AbortController();
   vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 35_000 ? qwenDeadline.signal : timeout(ms));
   fetchMock.mockImplementationOnce(async (_, { signal }) => {
     qwenDeadline.abort();
     signal.throwIfAborted();
-  }).mockResolvedValueOnce(completion(fallbackText));
-  expect(await (await POST(makeRequest(live))).json()).toEqual({ summary: fallbackText });
-  expect(calls()).toEqual([qwenUrl, geminiUrl]);
+  });
+  expect((await POST(makeRequest(live))).status).toBe(504);
+  expect(calls()).toEqual([qwenUrl]);
 });
 
 it("does not call Gemini after the client cancels", async () => {
@@ -101,12 +107,18 @@ it("does not call Gemini after the client cancels", async () => {
   expect(calls()).toEqual([qwenUrl]);
 });
 
-it.each([["QWEN_SUMMARIES_ENABLED", "false"], ["QWEN_API_BASE_URL", "https://other.invalid/v1"], ["QWEN_ACCESS_CLIENT_SECRET", ""]])
-("uses Gemini without attempting Qwen if %s is unavailable", async (key, value) => {
-  vi.stubEnv(key, value);
+it("uses Gemini when the Qwen deployment flag is disabled", async () => {
+  vi.stubEnv("QWEN_SUMMARIES_ENABLED", "false");
   fetchMock.mockResolvedValueOnce(completion(fallbackText));
   expect(await (await POST(makeRequest(live))).json()).toEqual({ summary: fallbackText });
   expect(calls()).toEqual([geminiUrl]);
+});
+
+it.each([["QWEN_API_BASE_URL", "https://other.invalid/v1"], ["QWEN_ACCESS_CLIENT_SECRET", ""]])
+("fails closed without disclosing content if %s is misconfigured", async (key, value) => {
+  vi.stubEnv(key, value);
+  expect((await POST(makeRequest(live))).status).toBe(503);
+  expect(calls()).toEqual([]);
 });
 
 it("keeps other Gemini features on their existing provider", async () => {
@@ -142,26 +154,12 @@ it("summarizes paged transcript and chat, preserving timestamps across Qwen chun
 });
 
 it.each([["length", row()], ["stop", row("Trích dẫn không tồn tại")], ["stop", "not-json"], ["stop", row(source, "Chi phí 700 triệu")]])
-("falls back before writing an invalid full Qwen result (%s, %s)", async (finish, invalid) => {
-  fetchMock.mockResolvedValueOnce(completion(invalid, finish)).mockImplementationOnce(async () => {
-    expect(state.store.get(meetingPath)).toMatchObject({ status: "summarizing", summary: "Biên bản đã lưu" });
-    return completion(row(source, "Đã chốt kiểm thử API"));
-  });
+("keeps an invalid Qwen result away from Gemini and the saved report (%s, %s)", async (finish, invalid) => {
+  fetchMock.mockResolvedValueOnce(completion(invalid, finish));
   const response = await POST(makeRequest(full));
-  expect(response.status).toBe(200);
-  expect((await response.json()).summary).toContain("Đã chốt kiểm thử API");
-  expect(calls()).toEqual([qwenUrl, geminiUrl]);
-  expect(requestBody(1).response_format.type).toBe("json_schema");
-});
-
-it("uses Qwen for the first batch and Gemini for the rest of a long meeting", async () => {
-  const rows = segments(Array.from({ length: 9 }, () => source + " Kiểm tra tích hợp.".repeat(220)));
-  state.store.get(meetingPath).segments = rows;
-  fetchMock.mockImplementation(async () => completion(row()));
-  expect((await POST(makeRequest(full))).status).toBe(200);
-  expect(calls().sort()).toEqual([geminiUrl, qwenUrl].sort());
-  const processed = fetchMock.mock.calls.flatMap((_, index) => JSON.parse(requestBody(index).messages[1].content).evidence);
-  expect(processed).toHaveLength(rows.length);
+  expect(response.status).toBe(422);
+  expect(calls()).toEqual([qwenUrl]);
+  expect(state.store.get(meetingPath)).toMatchObject({ status: "completed", summary: "Biên bản đã lưu" });
 });
 
 it("preserves the saved report and marks the operation failed when both providers fail", async () => {
@@ -199,7 +197,7 @@ it("restarts from the full source with Gemini if a later Qwen chunk fails", asyn
   const extra = " Kiểm tra tích hợp.".repeat(200);
   state.store.get(meetingPath).segments = segments([source + extra, "Bàn về tài liệu." + extra]);
   fetchMock.mockResolvedValueOnce(completion(row(source, "Kết quả trung gian")))
-    .mockResolvedValueOnce(new Response("", { status: 429 }))
+    .mockResolvedValueOnce(new Response("", { status: 503 }))
     .mockResolvedValueOnce(completion(row()));
   const response = await POST(makeRequest(full));
   expect(response.status).toBe(200);
@@ -208,16 +206,25 @@ it("restarts from the full source with Gemini if a later Qwen chunk fails", asyn
   expect(JSON.parse(requestBody(2).messages[1].content).evidence).toHaveLength(2);
 });
 
-it("leaves the Gemini quota available when Qwen exhausts its room quota", async () => {
-  fetchMock.mockImplementation(async (url) => url === qwenUrl
-    ? new Response("", { status: 429 }) : completion(fallbackText));
+it("does not apply the Gemini daily ceiling to Qwen or bypass the Qwen room rate limit", async () => {
+  vi.stubEnv("GEMINI_ACCOUNT_DAILY_UNITS", "0");
+  vi.stubEnv("GEMINI_SYSTEM_DISABLED", "1");
+  fetchMock.mockImplementation(async () => completion(source));
   for (let i = 0; i < 5; i++) {
     expect((await POST(makeRequest(live))).status).toBe(200);
   }
-  expect(calls().filter(url => url === geminiUrl)).toHaveLength(5);
+  expect((await POST(makeRequest(live))).status).toBe(429);
+  expect(calls()).toEqual(Array(5).fill(qwenUrl));
   const counters = Array.from(state.store.keys());
   expect(counters.some(key => key.startsWith("server_ai_execution/qwen-room-"))).toBe(true);
-  expect(counters.some(key => key.startsWith("server_ai_execution/room-"))).toBe(true);
+  expect(counters.some(key => key.startsWith("server_ai_execution/room-"))).toBe(false);
+});
+
+it("waits for Qwen after a full-summary queue rejection", async () => {
+  fetchMock.mockResolvedValueOnce(new Response("", { status: 429, headers: { "Retry-After": "0" } }))
+    .mockResolvedValueOnce(completion(row()));
+  expect((await POST(makeRequest(full))).status).toBe(200);
+  expect(calls()).toEqual([qwenUrl, qwenUrl]);
 });
 
 it("corrects a uniquely grounded Gemini quote and omits unsupported rows with a visible note", async () => {
@@ -254,9 +261,9 @@ it("preserves the previous report when Gemini returns only rows that fail ground
 });
 
 it.each([
-  { count: 616, qwenFails: false, geminiCalls: 2, end: "[51:15]" },
+  { count: 616, qwenFails: false, geminiCalls: 0, end: "[51:15]" },
   { count: 616, qwenFails: true, geminiCalls: 3, end: "[51:15]" },
-  { count: 1501, qwenFails: false, geminiCalls: 4, end: "[125:00]" },
+  { count: 1501, qwenFails: false, geminiCalls: 0, end: "[125:00]" },
 ])("covers all $count paged transcript rows when the first Qwen batch fails=$qwenFails", async ({ count, qwenFails, geminiCalls, end }) => {
   const input = Array.from({ length: count }, (_, i) => `Nhóm kiểm thử đề mục số ${i} trước khi phát hành thư viện. Nội dung thuộc về cuộc họp giả lập.`);
   const rows = input.map((text, i) => ({ text, speakerId: "s", start: i * 5, end: i * 5 + 1 }));
@@ -268,7 +275,7 @@ it.each([
     });
   }
   fetchMock.mockImplementation(async (url, options) => {
-    if (url === qwenUrl && qwenFails) return new Response("", { status: 429 });
+    if (url === qwenUrl && qwenFails) return new Response("", { status: 503 });
     const batch = JSON.parse(JSON.parse(options.body).messages[1].content).evidence;
     const index = batch.length - 1;
     return completion(JSON.stringify({ items: [{ section: 0, source: index, quote: batch[index].text, values: [batch[index].text] }] }));
@@ -280,7 +287,7 @@ it.each([
   const { summary } = await response.json();
   expect(summary).toContain(end);
   expect(summary).toContain(input.at(-1));
-  expect(calls().filter(url => url === qwenUrl)).toHaveLength(1);
+  expect(calls().filter(url => url === qwenUrl).length).toBeGreaterThanOrEqual(qwenFails ? 1 : 5);
   expect(calls().filter(url => url === geminiUrl)).toHaveLength(geminiCalls);
   const processed = fetchMock.mock.calls.flatMap(([url], index) =>
     qwenFails && url === qwenUrl ? [] : JSON.parse(requestBody(index).messages[1].content).evidence.map((row: { text: string }) => row.text));
@@ -288,13 +295,24 @@ it.each([
   expect(state.store.get(meetingPath)).toMatchObject({ status: "completed", summary, summaryProgress: { stage: "completed" } });
 });
 
-it("keeps the saved report if a Gemini batch fails after Qwen generated its part", async () => {
+it("keeps the saved report if Qwen goes offline and its fallback fails", async () => {
   const extra = " Kiểm tra tích hợp.".repeat(215);
   state.store.get(meetingPath).segments = segments(Array.from({ length: 20 }, () => source + extra));
-  fetchMock.mockImplementation(async url => url === qwenUrl ? completion(row()) : new Response("", { status: 503 }));
+  fetchMock.mockResolvedValueOnce(completion(row())).mockImplementation(async () => new Response("", { status: 503 }));
 
   expect((await POST(makeRequest(full))).status).toBe(503);
   expect(calls()).toContain(qwenUrl);
   expect(calls()).toContain(geminiUrl);
   expect(state.store.get(meetingPath)).toMatchObject({ status: "completed", summary: "Biên bản đã lưu", summaryProgress: { stage: "failed" } });
+});
+
+it("splits an inference timeout into smaller Qwen requests without sending transcript to Gemini", async () => {
+  const second = "Minh nhận nhiệm vụ theo dõi log.";
+  state.store.get(meetingPath).segments = segments([source, second]);
+  fetchMock.mockResolvedValueOnce(new Response("", { status: 504 }))
+    .mockResolvedValueOnce(completion(row())).mockResolvedValueOnce(completion(row(second, second)));
+  const response = await POST(makeRequest(full));
+  expect(response.status).toBe(200);
+  expect((await response.json()).summary).toContain("[02:16]");
+  expect(calls()).toEqual([qwenUrl, qwenUrl, qwenUrl]);
 });

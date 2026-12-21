@@ -17,6 +17,9 @@ export function liveSummaryIssue(value: unknown, failures: number): LiveSummaryI
   if (error.code === "AI_DAILY_LIMIT") {
     return { message: "Đã hết hạn mức AI trong ngày. Tóm tắt trực tiếp tạm dừng.", retryAt, automatic: false, requestId };
   }
+  if (error.code === "AI_QWEN_BUSY") {
+    return { message: "VPS đang xử lý yêu cầu khác. Tóm tắt trực tiếp sẽ thử lại.", retryAt: Math.max(retryAt ?? 0, later), automatic, requestId };
+  }
   if (error.status === 429 || error.code === "AI_USAGE_LIMIT") {
     return { message: error.code === "AI_USAGE_LIMIT"
       ? "EzNoting đang giới hạn số lượt tóm tắt."
