@@ -1,4 +1,5 @@
 import type {WordEdit,WordSlot} from './wordTemplate';
+import {normalizeFilledText} from './wordRichText';
 export type ParagraphReplacement={id:string;text:string};
 export const WORD_PLAN_RESPONSE_FORMAT={type:'json_schema',json_schema:{name:'word_paragraph_edits',strict:true,schema:{type:'object',properties:{edits:{type:'array',items:{type:'object',properties:{id:{type:'string'},text:{type:'string'}},required:['id','text'],additionalProperties:false}}},required:['edits'],additionalProperties:false}}};
 export function validateParagraphPlan(value:unknown,slots:WordSlot[]):ParagraphReplacement[]{
@@ -17,8 +18,9 @@ export function validateParagraphPlan(value:unknown,slots:WordSlot[]):ParagraphR
 /** Diff on the client: AI never has to reproduce exact source strings or compute offsets. */
 export function paragraphPlanEdits(plan:ParagraphReplacement[],slots:WordSlot[]):WordEdit[]{
  const source=new Map(slots.map(s=>[s.id,s.text]));
- return validateParagraphPlan(plan,slots).flatMap(({id,text})=>{
+ return validateParagraphPlan(plan,slots).flatMap(({id,text:raw})=>{
   const old=source.get(id)!;
+  const text=raw===old?raw:normalizeFilledText(raw);
   if(old===text)return [];
   if(!old.trim())return [{id,find:'',text,literal:true}];
   const tokens=/\s+|[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu;

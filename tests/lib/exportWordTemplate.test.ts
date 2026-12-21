@@ -25,7 +25,7 @@ it('uses the linked original file and current approved summary, then privately c
  expect(mocks.update).toHaveBeenCalledWith(meeting.id,expect.objectContaining({summaryDocx:expect.objectContaining({summaryHash:'hash:Tên Chi',templatePath:source.path})}));
 });
 it('reuses a valid export without another AI call but regenerates after the summary changes',async()=>{
- const cache={path:'users/owner/uploads/word/cached.docx',name:'Cached.docx',summaryHash:'hash:Tên Chi',templatePath:source.path,formatVersion:6};
+ const cache={path:'users/owner/uploads/word/cached.docx',name:'Cached.docx',summaryHash:'hash:Tên Chi',templatePath:source.path,formatVersion:7};
  await exportWordTemplate(mockMeeting({summary:'Tên Chi',summaryWordTemplate:source,summaryDocx:cache}));
  expect(mocks.load).toHaveBeenCalledWith(cache);expect(mocks.post).not.toHaveBeenCalled();
  await exportWordTemplate(mockMeeting({summary:'Tên Chi mới',summaryWordTemplate:source,summaryDocx:cache}));

@@ -117,3 +117,8 @@ it('creates numbering.xml with its relationship and content type when the templa
  expect(new DOMParser().parseFromString(numbering,'application/xml').getElementsByTagName('parsererror')).toHaveLength(0);
  expect(numbering.indexOf('<w:abstractNum ')).toBeLessThan(numbering.indexOf('<w:num '));
 });
+it('names a speaker once, without brackets, across a run of bullets',async()=>{
+ const {normalizeFilledText}=await import('@/app/lib/docx/wordRichText');
+ const text='  - [Hoàng Văn Trường]: Giới thiệu bài toán.\n  - [Hoàng Văn Trường]: mục tiêu 3.000 tin/giây.\n  - [Hoàng Văn Trường]: Kiến trúc Kafka.\n- **[Nguyễn Đức Anh] (Cán bộ phản biện 1):**\n  - Báo cáo lạm dụng AI.\n- Mục tiêu: A\n- Kiến trúc: B\nHọ tên: [Họ tên] và tài liệu [1]: x';
+ expect(normalizeFilledText(text)).toBe('  - Hoàng Văn Trường: Giới thiệu bài toán.\n  - Mục tiêu 3.000 tin/giây.\n  - Kiến trúc Kafka.\n- **Nguyễn Đức Anh (Cán bộ phản biện 1):**\n  - Báo cáo lạm dụng AI.\n- Mục tiêu: A\n- Kiến trúc: B\nHọ tên: [Họ tên] và tài liệu [1]: x');
+});

@@ -433,3 +433,40 @@ export async function attachBulletList(zip: Zip, documentXml: string): Promise<s
   zip.file("word/numbering.xml", xml);
   return documentXml.split(BULLET_NUM_ID).join(String(numId));
 }
+
+const BULLET_LINE = /^(\s*[-*•+]\s+)(.*)$/;
+// "[Hoàng Văn Trường]:", "**[Nguyễn Đức Anh] (Phản biện):**", "Hoàng Văn Trường:" at the start of a bullet.
+const SPEAKER_PREFIX = /^(\*{0,2})\[?([^\[\]:\n*]{2,80}?)\]?(\*{0,2})\s*:\s*(\*{0,2})\s*/;
+const hasLetter = /\p{L}/u;
+
+/**
+ * Tidy the text the AI wrote for one paragraph before it goes into Word: names are written
+ * plainly, without square brackets, and a speaker named at the start of several bullets in a
+ * row is named only on the first of them.
+ */
+export function normalizeFilledText(text: string): string {
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const first = BULLET_LINE.exec(lines[i]);
+    const speaker = first && SPEAKER_PREFIX.exec(first[2]);
+    if (!first || !speaker || !hasLetter.test(speaker[2])) continue;
+    const indent = first[1];
+    const name = speaker[2].trim();
+    let j = i + 1;
+    for (; j < lines.length; j++) {
+      const next = BULLET_LINE.exec(lines[j]);
+      const same = next && next[1] === indent && SPEAKER_PREFIX.exec(next[2]);
+      if (!same || same[2].trim() !== name || !next[2].slice(same[0].length).trim()) break;
+      const body = next[2].slice(same[0].length);
+      lines[j] = indent + body.charAt(0).toLocaleUpperCase("vi") + body.slice(1);
+    }
+    i = j - 1;
+  }
+  // "[Nguyễn Đức Anh] (Phản biện):" → "Nguyễn Đức Anh (Phản biện):". Only a name followed by ":"
+  // or "(" loses its brackets, so blanks such as "Họ tên: [Họ tên]" in a template stay intact.
+  return lines
+    .join("\n")
+    .replace(/\[([^\[\]\n\d]{2,80})\](?=\**\s*[:(])/g, (all, name: string) =>
+      hasLetter.test(name) ? name : all,
+    );
+}

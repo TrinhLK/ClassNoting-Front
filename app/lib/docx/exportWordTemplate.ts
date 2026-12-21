@@ -7,8 +7,10 @@ import { paragraphPlanEdits, validateParagraphPlan } from './paragraphPlan';
 import { loadWordFile, saveWordFile, wordSummaryHash, wordExportIdentity } from './templateStorage';
 import { stripEvidenceReferences, stripTimestamps } from '../text';
 
-// 6: rich paragraphs (justified, bullets, bold/italic). Older cached files and plans are rebuilt once.
-const WORD_FORMAT_VERSION=6;
+// 7: speaker names without brackets or repeats. 6: rich paragraphs (justified, bullets, bold/italic). Older cached files and plans are rebuilt once.
+const WORD_FORMAT_VERSION=7;
+// Plans from version 6 hold the same Markdown; only the generated file must be rebuilt.
+const WORD_PLAN_VERSIONS=[6,7];
 const files=new Map<string,Promise<Blob>>();
 export function clearWordExportMemoryCache(){files.clear();}
 type Notify=(message:string)=>void;
@@ -32,7 +34,7 @@ export async function exportWordTemplate(meeting:Meeting,notify:Notify=()=>{}):P
   const slots=await wordTemplateSlots(file);
   const saved=meeting.summaryWordPlan;
   let plan;
-  if(saved?.summaryHash===summaryHash && saved.templatePath===templatePath && saved.formatVersion===WORD_FORMAT_VERSION){
+  if(saved?.summaryHash===summaryHash && saved.templatePath===templatePath && WORD_PLAN_VERSIONS.includes(saved.formatVersion)){
    try{plan=validateParagraphPlan(saved.replacements,slots);}catch{/* Invalid cached plans are never used. */}
   }
   if(!plan){
