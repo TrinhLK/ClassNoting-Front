@@ -5,7 +5,7 @@ import type { User } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
 import { useAuth } from "@/app/context/AuthContext";
 import type { Meeting } from "@/app/lib/db";
-import { fetchOwnerContent, getOpeningMeetingTitle, readOwnerMeetingView, type OwnerMeetingView } from "@/app/lib/db/owner-meeting-view";
+import { fetchOwnerContent, fetchOwnerSection, getOpeningMeetingTitle, readOwnerMeetingView, type OwnerMeetingView } from "@/app/lib/db/owner-meeting-view";
 import { db } from "@/app/lib/firebase";
 import { isActiveStatus, MEETING_STATUS } from "@/app/lib/constants";
 import { meetingExtensionSessionId } from "@/app/lib/meeting-extension";
@@ -103,7 +103,7 @@ function OwnerMeetingContent({ meeting, user }: { meeting: OwnerMeetingView; use
   const [draftActivity, setDraftActivity] = useState<Partial<Meeting>>();
   const sessionId = meetingExtensionSessionId(meeting);
   const fetchSection = useCallback((query: string, signal: AbortSignal) =>
-    fetchOwnerContent(user, meeting.id, query, signal), [user, meeting.id]);
+    fetchOwnerSection(user, meeting.id, query, signal), [user, meeting.id]);
   const playback = useMeetingPlayback(meeting.segments, meeting.playback, fetchSection);
 
   const loadFullMeeting = useCallback(async (current: Meeting) => {

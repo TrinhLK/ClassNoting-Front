@@ -18,9 +18,12 @@ export async function GET(req: Request, ctx: Context) {
   const params = new URL(req.url).searchParams;
   const view = params.get("view");
   if (view !== null) {
-    const auth = await verifyExtensionAuth(req);
+    // Check the token while the meeting is read: both are needed, neither depends on the other.
+    const [auth, snap] = await Promise.all([
+      verifyExtensionAuth(req),
+      getAdminDb().collection("meetings").doc(id).get(),
+    ]);
     if (auth instanceof NextResponse) return auth;
-    const snap = await getAdminDb().collection("meetings").doc(id).get();
     const meeting = snap.data() as PagedMeeting | undefined;
     if (!meeting) return NextResponse.json({ error: "Not found" }, { status: 404 });
     if (meeting.userId !== auth.uid) return NextResponse.json({ error: "Forbidden" }, { status: 403 });

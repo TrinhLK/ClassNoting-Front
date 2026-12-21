@@ -2,6 +2,7 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { auth, googleProvider } from "../lib/firebase";
+import { clearStoredDashboards } from "../lib/db/dashboard-cache";
 import { signInWithPopup, signOut, onAuthStateChanged, User } from "firebase/auth";
 
 interface AuthContextType {
@@ -62,6 +63,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const logout = async () => {
     try {
       await signOut(auth);
+      clearStoredDashboards();
     } catch (error) {
       console.error("Logout failed:", error);
     }

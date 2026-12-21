@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Meeting } from "../lib/db";
 import { readDashboardMeetings, readSavedMeeting } from "../lib/db/dashboard-meetings";
+import { readStoredDashboard, storeDashboard } from "../lib/db/dashboard-cache";
 import type { DraftMeta } from "../lib/indexedDB";
 import { meetingExtensionSessionId } from "../lib/meeting-extension";
 import { DRAFT_RETENTION_MS, isSavedDraft } from "../lib/draft-retention";
@@ -105,13 +106,15 @@ export function useDashboardMeetings(uid: string | undefined, refreshSignal: num
   useEffect(() => {
     if (recentList?.uid !== uid) recentList = undefined;
     const cached = recentList && Date.now() - recentList.at < REFRESH_MS * 2 ? recentList : undefined;
-    cloud.current = cached?.meetings ?? [];
+    // After a reload, paint the list stored on this device while the fresh one is read.
+    const stored = !cached && uid ? readStoredDashboard(uid) : undefined;
+    cloud.current = cached?.meetings ?? stored ?? [];
     drafts.current = [];
     draftEvidence.current.clear();
     evidenceRun.current++;
     setListUid(uid);
     setError("");
-    setLoading(!!uid && !cached);
+    setLoading(!!uid && !cached && !stored?.length);
     publish();
     if (!uid) return;
     let pending: AbortController | undefined;
@@ -127,6 +130,7 @@ export function useDashboardMeetings(uid: string | undefined, refreshSignal: num
         if (request.signal.aborted || activeUid.current !== uid) return;
         cloud.current = rows;
         recentList = { uid, meetings: rows, at: Date.now() };
+        storeDashboard(uid, rows);
         publish();
         void loadDraftEvidence(uid);
         setError("");

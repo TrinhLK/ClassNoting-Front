@@ -6,6 +6,7 @@ import type { Meeting } from "./meetingDb";
 const listFields = [
   "title", "createdAt", "duration", "status", "isDeleted", "isMinuteOnly", "audioUrl",
   "recordingDraftId", "recordingSavedAt", "extensionSessionId", "summaryProgress", "errorMessage",
+  "contentPaged",
 ] satisfies (keyof Meeting)[];
 
 type FirestoreValue = {

@@ -11,6 +11,7 @@ import { mockMeeting, mockSegment } from "@/tests/helpers/fixtures";
 const snapshot = (id: string) => [mockMeeting({ id })];
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   m.list.mockImplementation(() => new Promise((resolve, reject) => { m.resolve = resolve; m.reject = reject; }));
   m.drafts.mockResolvedValue([]);
   m.get.mockResolvedValue(undefined);
@@ -136,4 +137,14 @@ it("recognizes legacy audio with the same timeline and multiple matching transcr
   await act(async () => m.resolve([projected]));
   await waitFor(() => expect(result.current.backups[0]?.meetingId).toBe(meeting.id));
   expect(result.current.meetings).toEqual([projected]);
+});
+it("paints the list stored on this device after a reload, then replaces it with the fresh one", async () => {
+  const { storeDashboard } = await import("@/app/lib/db/dashboard-cache");
+  storeDashboard("reload-user", [mockMeeting({ id: "stored", userId: "reload-user" })]);
+  const { result } = renderHook(() => useDashboardMeetings("reload-user", 0));
+  expect(result.current.loading).toBe(false);
+  expect(result.current.meetings.map(meeting => meeting.id)).toEqual(["stored"]);
+  await act(async () => m.resolve([mockMeeting({ id: "fresh", userId: "reload-user" })]));
+  expect(result.current.meetings.map(meeting => meeting.id)).toEqual(["fresh"]);
+  expect(localStorage.getItem("eznoting:dashboard:v1:reload-user")).toContain("fresh");
 });

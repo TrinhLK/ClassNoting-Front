@@ -34,7 +34,10 @@ export default function DashboardPage() {
   const prefetchMeeting = useCallback((meeting: Meeting) => {
     if (user && user.uid === meeting.userId) {
       void import("./meeting/[id]/MeetingDetail").catch(() => {});
-      if (meeting.status !== MEETING_STATUS.DRAFT) void readOwnerMeetingView(user, meeting.id).catch(() => {});
+      void import("../components/Meeting/SummaryPanel").catch(() => {});
+      if (meeting.status !== MEETING_STATUS.DRAFT) {
+        void readOwnerMeetingView(user, meeting.id, false, { contentPaged: meeting.contentPaged }).catch(() => {});
+      }
     }
   }, [user]);
 
