@@ -114,10 +114,12 @@ async function readTemplate(uid: string, selection: unknown): Promise<MeetingTem
   throw new AiAccountError("AI_TEMPLATE_INVALID", "Không tìm thấy mẫu biên bản.");
 }
 
-const sourceRevision = (meeting: PagedMeeting) => aiFingerprint(JSON.stringify([
+export const sourceRevision = (meeting: PagedMeeting) => aiFingerprint(JSON.stringify([
   meeting.contentGeneration, meeting.contentPaged ? null : meeting.segments, meeting.speakers,
   meeting.createdAt, meeting.duration, meeting.objectives, meeting.chatMessages, meeting.extensionSessionId,
-]));
+], (_key, value) => value && Object.getPrototypeOf(value) === Object.prototype
+  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+  : value));
 
 export async function createSecureSummary(options: {
   uid: string; scope: AiMeetingScope; template: unknown; timeZone: unknown; operationId: string;
@@ -212,9 +214,9 @@ export async function createSecureSummary(options: {
     await db.runTransaction(async tx => {
       const current = (await tx.get(ref)).data() as PagedMeeting | undefined;
       if (!current || current.isDeleted || current.userId !== uid
-        || (checkProgress && current.summaryProgress?.operationId !== operationId)
+        || (checkProgress && (current.status !== "summarizing" || current.summaryProgress?.operationId !== operationId))
         || (checkRevision && sourceRevision(current) !== originalRevision)) {
-        throw new AiAccountError("AI_SOURCE_CHANGED", "Cuộc họp đã thay đổi. Hãy mở lại trước khi tóm tắt.", 409);
+        throw new AiAccountError("AI_SOURCE_CHANGED", "Dữ liệu nguồn của cuộc họp đã thay đổi trong lúc tóm tắt. Hãy tải lại cuộc họp và thử lại.", 409);
       }
       tx.update(ref, update);
     });

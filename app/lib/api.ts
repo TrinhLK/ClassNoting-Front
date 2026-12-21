@@ -1,3 +1,4 @@
+import { noticesChanged } from "./meeting-issues-client";
 // app/lib/api.ts
 import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { storage, auth } from "./firebase";
@@ -68,6 +69,8 @@ export async function postGemini(body: Record<string, unknown> & { sessionId: st
       (err as any).code = data.code;
       (err as any).retryAt = data.retryAt;
       (err as any).requestId = data.requestId;
+      (err as any).noticeSaved = data.noticeSaved;
+      if (data.noticeSaved && typeof window !== "undefined") window.dispatchEvent(new Event(noticesChanged));
       if (data.settingsUrl && ["PERSONAL_AI_ERROR", "PREMIUM_MINUTES_REQUIRED", "AI_CONFIG"].includes(data.code) && typeof window !== "undefined") {
         const { toast } = await import("sonner");
         const needsMinutes = data.code === "PREMIUM_MINUTES_REQUIRED";

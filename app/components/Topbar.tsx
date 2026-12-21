@@ -3,12 +3,13 @@ import { usePathname } from "next/navigation";
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
-  Bell, Search, ChevronRight, Menu, LogOut, Settings, User, Home, ShieldCheck
+  Search, ChevronRight, Menu, LogOut, Settings, User, Home, ShieldCheck
 } from "lucide-react";
 import { useAuth } from "@/app/context/AuthContext";
 import { cn } from "@/app/lib/cn";
 import { isSystemAdminIdentity } from "@/app/lib/admin-identity";
 import Avatar from "./ui/Avatar";
+import MeetingNotifications from "./MeetingNotifications";
 
 const ROUTE_LABELS: Record<string, string> = {
   "": "Dashboard",
@@ -98,10 +99,7 @@ export default function Topbar({ onOpenMobileMenu }: TopbarProps) {
           <Search className="w-5 h-5" />
         </button>
 
-        <button className="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors relative" aria-label="Thông báo">
-          <Bell className="w-5 h-5" />
-          <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full hidden" />
-        </button>
+        {user && <MeetingNotifications key={user.uid} user={user} />}
 
         <div ref={userMenuRef} className="relative">
           <button onClick={() => setShowUserMenu(!showUserMenu)} className="flex items-center gap-2 p-1 hover:bg-slate-100 rounded-lg transition-colors">

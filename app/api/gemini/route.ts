@@ -13,6 +13,9 @@ import { reserveModelCall } from "@/app/lib/ai-execution";
 import { createSecureSummary, type ModelTask } from "@/app/lib/secure-summary";
 import { getAdminDb } from "@/app/lib/firebase-admin";
 
+import { meetingAction, type MeetingAction } from "@/app/lib/meeting-issues";
+import { saveMeetingNotice } from "@/app/lib/meeting-issues-server";
+
 export const maxDuration = 300;
 
 const BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai";
@@ -152,16 +155,23 @@ export async function POST(req: Request) {
   const ip = req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
   const { allowed, resetAt } = checkRateLimit(`gemini:${ip}`, 20, 60 * 1000);
   if (!allowed) {
-    return NextResponse.json({ error: "Đã đạt giới hạn gửi yêu cầu AI.", code: "AI_USAGE_LIMIT", retryAt: resetAt, requestId }, { status: 429 });
+    return NextResponse.json({ error: "Đã đạt giới hạn gửi yêu cầu AI. Hãy chờ một phút rồi thử lại.", code: "AI_USAGE_LIMIT", retryAt: resetAt, requestId }, { status: 429 });
   }
-
   let access: Awaited<ReturnType<typeof authorizeAiUsage>> | undefined;
+  let noticeScope: { uid: string; meetingId: string; action: MeetingAction } | undefined;
   try {
     const auth = await verifyExtensionAuth(req);
     if (auth instanceof NextResponse) return auth;
     const body = await readRequest(req);
     const { text, mode, sessionId, aiMeeting, dateContext, previousSummary, departments, teams, question, history,
       templateStructure, summaryTemplate, placeholders, context, timeZone, wordSlots, summaryOperationId, wordPlanVersion } = body;
+    const inferredMeeting = typeof sessionId === "string" && /^(summary|tasks)-/.test(sessionId)
+      ? { kind: "meeting", id: sessionId.replace(/^(summary|tasks)-/, "") } : undefined;
+    const scope = aiMeeting ?? inferredMeeting;
+    const action = meetingAction(mode);
+    if (action && scope?.kind === "meeting" && isValidAiSessionId(scope.id)) {
+      noticeScope = { uid: auth.uid, meetingId: scope.id, action };
+    }
     if (templateStructure !== undefined) {
       throw new AiAccountError("AI_TEMPLATE_VERSION_REQUIRED", "Hãy tải lại trang để dùng phiên bản mẫu biên bản mới.");
     }
@@ -180,9 +190,6 @@ export async function POST(req: Request) {
     if (mode === "docx_fill" && !validWordSlots(wordSlots)) {
       throw new AiAccountError("WORD_FILL_INVALID", "Vị trí điền mẫu Word không hợp lệ.");
     }
-    const inferredMeeting = sessionId.startsWith("summary-") || sessionId.startsWith("tasks-")
-      ? { kind: "meeting", id: sessionId.replace(/^(summary|tasks)-/, "") } : undefined;
-    const scope = aiMeeting ?? inferredMeeting;
     if (mode === "full" && (!scope || Array.isArray(scope) || !["meeting", "live"].includes(scope.kind)
       || !isValidAiSessionId(scope.id) || sessionId !== `summary-${scope.id}`)) {
       throw new AiAccountError("AI_MEETING_REQUIRED", "Cần chọn cuộc họp hợp lệ để tóm tắt.");
@@ -377,18 +384,22 @@ export async function POST(req: Request) {
     const upstreamStatus = (error as { status?: number } | null)?.status ?? 0;
     console.error("[gemini]", { event: "route_failure", requestId,
       reason: error instanceof AiAccountError ? error.code : upstreamStatus || "UNAVAILABLE" });
-    if (error instanceof AiAccountError) {
-      return NextResponse.json({ error: error.message, code: error.code, requestId, retryAt: error.retryAt,
-        settingsUrl: error.code === "PREMIUM_MINUTES_REQUIRED" ? "/settings#minutes" : AI_SETTINGS_URL }, { status: error.status });
+    const personalError = access?.personal && [400, 401, 403, 429].includes(upstreamStatus);
+    const failure = error instanceof AiAccountError ? error
+      : (error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name))
+        ? new AiAccountError("AI_TIMEOUT", "Máy chủ đã chờ quá lâu để nhận kết quả AI. Hãy thử lại.", 504)
+        : upstreamStatus === 429 && !access?.personal
+          ? new AiAccountError("AI_PROVIDER_LIMIT", "Gemini đang giới hạn lượt gọi. Hãy chờ rồi thử lại.", 429)
+          : personalError
+            ? new AiAccountError("PERSONAL_AI_ERROR", "Gemini API key riêng không hợp lệ, chưa có quyền dùng model hoặc đã hết hạn mức.", 422)
+            : new AiAccountError("AI_UNAVAILABLE", "AI tạm thời không xử lý được. Vui lòng thử lại sau.", 503);
+    let noticeSaved = false;
+    if (noticeScope && !["AI_MEETING_BUSY", "AI_MEETING_FORBIDDEN"].includes(failure.code)) {
+      const { uid, ...scope } = noticeScope;
+      noticeSaved = !!await saveMeetingNotice(uid, { ...scope, id: requestId, code: failure.code, message: failure.message.slice(0, 500) })
+        .catch(() => null);
     }
-    if (upstreamStatus === 429 && !access?.personal) {
-      return NextResponse.json({ error: "Gemini đang giới hạn lượt gọi.", code: "AI_PROVIDER_LIMIT", requestId }, { status: 429 });
-    }
-    const personal = access?.personal;
-    const status = personal && [400, 401, 403, 429].includes(upstreamStatus) ? 422 : 503;
-    const message = status === 422
-      ? "Gemini API key riêng không hợp lệ, chưa có quyền dùng model hoặc đã hết hạn mức."
-      : "AI tạm thời không xử lý được. Vui lòng thử lại sau.";
-    return NextResponse.json({ error: message, code: status === 422 ? "PERSONAL_AI_ERROR" : "AI_UNAVAILABLE", requestId, settingsUrl: AI_SETTINGS_URL }, { status });
+    return NextResponse.json({ error: failure.message, code: failure.code, requestId, retryAt: failure.retryAt, noticeSaved,
+      settingsUrl: failure.code === "PREMIUM_MINUTES_REQUIRED" ? "/settings#minutes" : AI_SETTINGS_URL }, { status: failure.status });
   }
 }

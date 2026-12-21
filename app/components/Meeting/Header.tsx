@@ -4,6 +4,7 @@ import { Share2, Download, Music, FileText, FileType, Sparkles, Edit3, FileText 
 import type { Meeting } from "@/app/lib/db";
 import PageHeader from "../ui/PageHeader";
 import Button from "../ui/Button";
+import ReportIssue from "./ReportIssue";
 
 interface MeetingHeaderProps {
   meeting: Meeting;
@@ -103,6 +104,8 @@ export default function MeetingHeader({
               Tạo từ template
             </Button>
           )}
+
+          {!isReadOnly && <ReportIssue key={meeting.id} meeting={meeting} />}
 
           {!isReadOnly && (
             <Button variant="primary" size="sm" aria-label="Sửa cuộc họp" className="min-h-9 px-2.5 md:px-3" onClick={onEdit} leftIcon={<Edit3 className="w-4 h-4" />}>

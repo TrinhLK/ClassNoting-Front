@@ -10,6 +10,7 @@ import { useGlobalUI } from "../context/GlobalUIProvider";
 import { meetingAiSessionId } from "../lib/ai-session";
 import type { MinuteBalance } from "../lib/minute-plan";
 import { PREMIUM_REQUIRED } from "../lib/minute-plan";
+import { saveClientSummaryFailure } from "../lib/meeting-issues-client";
 import { minuteRequest } from "../lib/minute-client";
 
 const activeSummaries = new Set<string>();
@@ -29,15 +30,18 @@ export function useSummarize(onRefresh?: () => void) {
       return;
     }
     activeSummaries.add(operationKey);
+    let syncingDraft = false;
     try {
-      const { balance } = await minuteRequest<{ balance: MinuteBalance }>("/api/minutes");
-      if (!balance.canUsePremium) {
-        toast.error(PREMIUM_REQUIRED);
-        return;
-      }
       const selection = template ? { id: template.id, custom: !!template.isCustom,
         ...(template.isCustom ? { version: await summaryTemplateVersion(template) } : {}) } : undefined;
       if (meeting.status === MEETING_STATUS.DRAFT) {
+        const { balance } = await minuteRequest<{ balance: MinuteBalance }>("/api/minutes");
+        if (!balance.canUsePremium) {
+          toast.error(PREMIUM_REQUIRED);
+          void saveClientSummaryFailure(user, meeting, "PREMIUM_MINUTES_REQUIRED");
+          return;
+        }
+        syncingDraft = true;
         toast.info("Đang đồng bộ bản nháp lên Cloud trước khi tóm tắt...");
         const { getDraftFull } = await import("../lib/indexedDB");
         const draft = await getDraftFull(meeting.id);
@@ -56,13 +60,23 @@ export function useSummarize(onRefresh?: () => void) {
         };
         if (navigator.locks) await navigator.locks.request(`summary-draft:${operationKey}`, sync);
         else await sync();
+        syncingDraft = false;
       }
       await requestSummary(meetingAiSessionId("summary", meeting.id), crypto.randomUUID(), selection);
       toast.success("Đã tóm tắt xong cuộc họp!");
     } catch (error) {
-      const failure = error as { code?: string; message?: string };
+      const failure = error as { code?: string; message?: string; name?: string; noticeSaved?: boolean };
       if (failure.code === "AI_MEETING_BUSY") toast.info(failure.message || "Cuộc họp đang được tóm tắt.");
-      else toast.error(failure.message || "Không thể tạo biên bản. Vui lòng thử lại.");
+      else {
+        toast.error(failure.message || "Không thể tạo biên bản. Vui lòng thử lại.");
+        if (!failure.noticeSaved && failure.code !== "AI_MEETING_FORBIDDEN") {
+          const code = syncingDraft ? "SUMMARY_DRAFT_SYNC_FAILED"
+            : failure.name === "AbortError" || failure.name === "TimeoutError" ? "SUMMARY_TIMEOUT"
+            : failure.code === "AI_USAGE_LIMIT" ? "AI_USAGE_LIMIT"
+            : failure instanceof TypeError ? "SUMMARY_NETWORK_ERROR" : "SUMMARY_START_FAILED";
+          void saveClientSummaryFailure(user, meeting, code);
+        }
+      }
     } finally {
       activeSummaries.delete(operationKey);
       onRefresh?.();

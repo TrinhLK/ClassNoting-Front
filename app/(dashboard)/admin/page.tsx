@@ -8,6 +8,7 @@ import Button from "@/app/components/ui/Button";
 import Card from "@/app/components/ui/Card";
 import MomoQrSettings from "@/app/components/MomoQrSettings";
 import AdminMinuteOrders from "@/app/components/AdminMinuteOrders";
+import AdminMeetingReports from "@/app/components/AdminMeetingReports";
 import { MINUTE_PACK } from "@/app/lib/minute-plan";
 import type { MinuteBalance } from "@/app/lib/minute-plan";
 
@@ -161,6 +162,7 @@ export default function AdminAccountsPage() {
         <div><div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-bold text-slate-900">Quản trị hệ thống</h1><span className="inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-1 text-xs font-semibold text-primary-700"><ShieldCheck className="h-3.5 w-3.5" />Quản trị viên</span></div><p className="mt-2 text-sm text-slate-500">Tài khoản &amp; số phút ghi âm · {user?.email}</p></div>
         <Button variant="outline" disabled={loading || saving} onClick={() => void load(cursors[page], page, exactSearch?.query)} leftIcon={<RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />}>Làm mới</Button>
       </header>
+      <AdminMeetingReports key={user?.uid} request={request} />
       <MomoQrSettings request={request} />
       <AdminMinuteOrders request={request} onApproved={() => void load(cursors[page], page, exactSearch?.query)} />
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{stats.map(({ label, value, Icon }) => <Card key={label} className="!p-4 md:!p-5"><Icon className="mb-3 h-5 w-5 text-primary-600" /><p className="text-2xl font-bold text-slate-900">{loaded ? count(value) : "—"}</p><h2 className="mt-1 text-xs text-slate-500">{label}</h2></Card>)}</div>
