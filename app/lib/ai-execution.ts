@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { getAdminDb } from "./firebase-admin";
 import { AiAccountError } from "./ai-account";
 
+const MEETING_DAILY_UNITS = 2_000_000;
 const digest = (input: string) => createHash("sha256").update(input).digest("hex");
 function limit(value: string | undefined, fallback: number) {
   const number = Number(value);
@@ -26,7 +27,7 @@ export async function reserveModelCall(uid: string, personal: boolean, bytes: nu
     { ref: counters.doc(`${prefix}user-${digest(uid)}`), perMinute: 12, daily: dailyAccount },
     ...(!personal ? [{ ref: counters.doc(`${prefix}shared-project`), perMinute: 60,
       daily: limit(process.env.GEMINI_SYSTEM_DAILY_UNITS, 12_000_000) }] : []),
-    ...(room ? [{ ref: counters.doc(`${prefix}room-${digest(JSON.stringify([uid, room]))}`), perMinute: 5, daily: 650_000 }] : []),
+    ...(room ? [{ ref: counters.doc(`${prefix}room-${digest(JSON.stringify([uid, room]))}`), perMinute: 5, daily: MEETING_DAILY_UNITS }] : []),
   ];
   await db.runTransaction(async tx => {
     const snapshots = await Promise.all(entries.map(entry => tx.get(entry.ref)));

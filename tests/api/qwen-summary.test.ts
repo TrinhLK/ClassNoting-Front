@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { POST } from "@/app/api/gemini/route";
 import { memoryFirestore } from "@/tests/helpers/admin-firestore";
 import { makeRequest } from "@/tests/helpers/fixtures";
@@ -175,6 +176,22 @@ it("rejects a full summary for another owner's meeting before sending any data",
   state.store.get(meetingPath).userId = "other";
   expect((await POST(makeRequest(full))).status).toBe(403);
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("regenerates a saved meeting whose existing counter would cross the former daily room cap", async () => {
+  const now = Date.now();
+  const roomHash = createHash("sha256").update(JSON.stringify(["owner", "test-meeting"])).digest("hex");
+  const path = `server_ai_execution/room-${roomHash}`;
+  state.store.set(path, { day: Math.floor(now / 86_400_000), minute: Math.floor(now / 60_000), calls: 1, units: 640_586 });
+  vi.stubEnv("QWEN_SUMMARIES_ENABLED", "false");
+  fetchMock.mockResolvedValueOnce(completion(row()));
+
+  const response = await POST(makeRequest(full));
+
+  expect(response.status).toBe(200);
+  expect(calls()).toEqual([geminiUrl]);
+  expect(state.store.get(path).units).toBeGreaterThan(650_000);
+  expect(state.store.get(meetingPath)).toMatchObject({ status: "completed", summaryProgress: { stage: "completed" } });
 });
 
 it("restarts from the full source with Gemini if a later Qwen chunk fails", async () => {
