@@ -47,7 +47,7 @@ const isEditable = (xml:string,prefix:string) => !new RegExp(`<${reEscape(prefix
 
 async function openWord(file:Blob) {
   const zip = await openSafeWordPackage(file).catch(() => {
-    throw new Error("Mẫu Word quá lớn, không hợp lệ hoặc có nội dung ngoài được nhúng.");
+    throw new Error("Mẫu Word quá lớn hoặc không đọc được cấu trúc tài liệu.");
   });
   const part=zip.file("word/document.xml");
   if(!part) throw new Error("Mẫu Word thiếu nội dung gốc.");

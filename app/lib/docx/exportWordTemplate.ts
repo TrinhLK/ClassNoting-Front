@@ -5,7 +5,7 @@ import { parseAiJson } from '../json-parser';
 import { fillWordTemplate, selectWordForm, wordTemplateSlots } from './wordTemplate';
 import { paragraphPlanEdits, validateParagraphPlan } from './paragraphPlan';
 import { loadWordFile, saveWordFile, wordSummaryHash, wordExportIdentity } from './templateStorage';
-import { openSafeWordPackage } from './word-package';
+import { sanitizeWordFile } from './word-package';
 
 const files=new Map<string,Promise<Blob>>();
 export function clearWordExportMemoryCache(){files.clear();}
@@ -23,7 +23,7 @@ export async function exportWordTemplate(meeting:Meeting,notify:Notify=()=>{}):P
   notify('Xuất Word · 1/3: Đang tải mẫu gốc...');
   const cache=meeting.summaryDocx;
   if(cache && [3,5].includes(cache.formatVersion||0) && cache.summaryHash===summaryHash && cache.templatePath===templatePath){
-   try{const cached=await loadWordFile(cache); await openSafeWordPackage(cached); return cached;}catch{/* Regenerate from a valid saved plan if the cached file was removed. */}
+   try{const cached=await loadWordFile(cache); return (await sanitizeWordFile(cached)).blob;}catch{/* Regenerate from a valid saved plan if the cached file was removed. */}
   }
   const original=await loadWordFile(source);
   const file=source.formIndex===undefined?original:await selectWordForm(original,source.formIndex);

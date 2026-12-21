@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import JSZip from "jszip";
+import { sanitizeWordFile } from "@/app/lib/docx/word-package";
 import {fillWordTemplate,wordTemplateSlots,selectWordForm,wordTemplateForms} from "@/app/lib/docx/wordTemplate";
 import {validWordSlots,validateWordEdits,wordFillPrompt} from "@/app/lib/docx/wordFillPrompt";
 const wrap=(body:string)=>`<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1418"/></w:sectPr></w:body></w:document>`;
@@ -71,10 +72,41 @@ it('never consumes the only paragraph of another table cell',async()=>{
  expect(xml.match(/<w:p>/g)).toHaveLength(2);
 });
 
-it("rejects a Word package with an external relationship before exposing editable text", async () => {
+it("preserves local Word metadata, pictures and printer settings without repacking", async () => {
  const zip = await JSZip.loadAsync(await (await word()).arrayBuffer());
+ zip.file("customXML/item1.xml", "<metadata/>");
+ zip.file("word/printerSettings/printerSettings1.bin", new Uint8Array([1, 2]));
  zip.file("word/_rels/document.xml.rels",
-   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="image" TargetMode="External" Target="https://example.invalid/image"/></Relationships>');
+   '<Relationships><Relationship Id="metadata" Target="../customXML/item1.xml"/><Relationship Id="image" Target="media/a.png"/></Relationships>');
  const input = new Blob([await zip.generateAsync({type:"arraybuffer"})]);
- await expect(wordTemplateSlots(input)).rejects.toThrow("nội dung ngoài");
+ const cleaned = await sanitizeWordFile(input);
+ expect(cleaned.blob).toBe(input);
+ expect(cleaned.changes).toEqual([]);
+});
+
+it("cleans external relationships and embedded objects while retaining labels and field results", async () => {
+ const link = '<w:p><w:hyperlink xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="link"><w:r><w:t>Văn bản gốc</w:t></w:r></w:hyperlink></w:p>';
+ const field = '<w:p><w:fldSimple w:instr="HYPERLINK"><w:r><w:t>Giá trị sẵn có</w:t></w:r></w:fldSimple><w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>';
+ const zip = await JSZip.loadAsync(await (await word(link + field + paragraph)).arrayBuffer());
+ zip.file("word/embeddings/placeholder.bin", new Uint8Array([1, 2]));
+ zip.file("word/_rels/document.xml.rels",
+   '<Relationships><Relationship Id="link" TargetMode="External" Target="https://example.invalid"/><Relationship Id="object" Target="embeddings/placeholder.bin"/><Relationship Id="image" Target="media/a.png"/></Relationships>');
+ const input = new Blob([await zip.generateAsync({type:"arraybuffer"})]);
+ const cleaned = await sanitizeWordFile(input);
+ const result = await JSZip.loadAsync(await cleaned.blob.arrayBuffer());
+ const rels = await result.file("word/_rels/document.xml.rels")!.async("string");
+ const body = await result.file("word/document.xml")!.async("string");
+ expect(cleaned.changes).toEqual(expect.arrayContaining([
+   { part: "word/_rels/document.xml.rels", kind: "Liên kết ngoài", count: 1 },
+   { part: "word/embeddings/placeholder.bin", kind: "Thành phần có khả năng thực thi hoặc nhúng", count: 1 },
+ ]));
+ expect(rels).not.toMatch(/example\.invalid|embeddings/);
+ expect(rels).toContain("media/a.png");
+ expect(result.file("word/embeddings/placeholder.bin")).toBeNull();
+ expect(body).not.toMatch(/r:id="link"|HYPERLINK/);
+ expect(body).toContain("Văn bản gốc");
+ expect(body).toContain("Giá trị sẵn có");
+ expect(body).toContain('w:instr="PAGE"');
+ expect((await sanitizeWordFile(cleaned.blob)).changes).toEqual([]);
+ expect((await wordTemplateSlots(input))[0].text).toBe("Văn bản gốc");
 });

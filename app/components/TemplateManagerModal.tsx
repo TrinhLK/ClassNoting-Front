@@ -5,6 +5,7 @@ import { X, LayoutTemplate, Plus, Trash2, Check, Sparkles, Loader2, Upload } fro
 import { useAuth } from "../context/AuthContext";
 import { useGlobalUI } from "../context/GlobalUIProvider";
 import { MeetingTemplate, DEFAULT_TEMPLATES, MAX_TEMPLATE_CHARACTERS } from "../lib/templates";
+import type { WordCleanup } from "../lib/docx/word-package";
 import { compileSummaryTemplate } from "../lib/summary-template-spec";
 import { getCustomTemplates, saveCustomTemplate, deleteCustomTemplate } from "../lib/db";
 
@@ -40,6 +41,7 @@ export default function TemplateManagerModal({
   const [sourceMode, setSourceMode] = useState<NonNullable<MeetingTemplate["sourceMode"]>>("auto");
   const [isImporting, setIsImporting] = useState(false);
   const [importError, setImportError] = useState("");
+  const [wordCleanup, setWordCleanup] = useState<WordCleanup[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const importVersion = useRef(0);
   const templateStructRef = useRef<HTMLTextAreaElement>(null);
@@ -61,6 +63,7 @@ export default function TemplateManagerModal({
     setNewTemplateName(""); setNewTemplateDesc(""); setNewTemplateStructure("");
     setSourceFileName(""); setSourceMode("auto"); setImportError("");
     setSourceWordFile(null);
+    setWordCleanup([]);
     setWordForms([]); setWordFormIndex(undefined);
   };
 
@@ -68,18 +71,18 @@ export default function TemplateManagerModal({
     const version = ++importVersion.current;
     setIsImporting(true); setImportError("");
     try {
-      const { readWordTemplate } = await import("../lib/docx/templateReader");
-      // Validate the package before inspecting or retaining it.
-      const fullStructure = await readWordTemplate(file);
+      const { readWordTemplate, readWordTemplateImport } = await import("../lib/docx/templateReader");
+      const imported = await readWordTemplateImport(file);
       const { wordTemplateForms, selectWordForm } = await import("../lib/docx/wordTemplate");
-      const forms = await wordTemplateForms(file);
+      const forms = await wordTemplateForms(imported.file);
       const selected = forms.length ? 0 : undefined;
-      const structure = selected===undefined ? fullStructure : await readWordTemplate(new File([await selectWordForm(file,selected)],file.name));
+      const structure = selected===undefined ? imported.markdown : await readWordTemplate(new File([await selectWordForm(imported.file,selected)],file.name));
       if (version !== importVersion.current) return;
       setNewTemplateStructure(structure);
       setNewTemplateName(file.name.replace(/\.(docx|dotx)$/i, ""));
       setNewTemplateDesc(""); setSourceMode("auto"); setSourceFileName(file.name);
-      setSourceWordFile(file);
+      setSourceWordFile(imported.file);
+      setWordCleanup(imported.changes);
       setWordForms(forms); setWordFormIndex(selected);
       setIsCreatingTemplate(true);
     } catch (error) {
@@ -262,6 +265,18 @@ export default function TemplateManagerModal({
                     {isImporting ? "Đang đọc mẫu Word..." : sourceFileName ? "Thay file Word" : "Tải mẫu Word lên"}
                   </button>
                   {sourceFileName && <p className="mt-1 break-all">{sourceFileName}</p>}
+                  {sourceFileName && <div role="status" className="mt-2 text-xs">
+                    {wordCleanup.length === 0 ? "Đã kiểm tra. Không có thành phần cần loại bỏ." : (
+                      <details>
+                        <summary className="cursor-pointer font-medium">Đã làm sạch file Word. Xem chi tiết.</summary>
+                        <ul className="mt-1 max-h-40 overflow-y-auto pl-4 list-disc">
+                          {wordCleanup.map(({ part, kind, count }) => (
+                            <li key={JSON.stringify([part, kind])} className="break-all">{kind} ({count}) · <code>{part}</code></li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </div>}
                   {wordForms.length>1 && <label className="block mt-2">Phạm vi mẫu Word
                     <select aria-label="Phạm vi mẫu Word" value={wordFormIndex??"all"} disabled={isImporting || isSubmitting} className="block w-full mt-1 rounded border p-2 bg-white" onChange={async e=>{
                       if(!sourceWordFile) return;
