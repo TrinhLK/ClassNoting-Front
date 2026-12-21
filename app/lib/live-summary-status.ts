@@ -20,6 +20,10 @@ export function liveSummaryIssue(value: unknown, failures: number): LiveSummaryI
   if (error.code === "AI_QWEN_BUSY") {
     return { message: "VPS đang xử lý yêu cầu khác. Tóm tắt trực tiếp sẽ thử lại.", retryAt: Math.max(retryAt ?? 0, later), automatic, requestId };
   }
+  if (error.code === "AI_QWEN_OFFLINE_GEMINI_LIMIT") {
+    return { message: "VPS chưa kết nối được và Gemini dự phòng đã hết hạn mức ngày. Tóm tắt sẽ thử lại khi VPS phục hồi.",
+      retryAt: later, automatic: true, requestId };
+  }
   if (error.status === 429 || error.code === "AI_USAGE_LIMIT") {
     return { message: error.code === "AI_USAGE_LIMIT"
       ? "EzNoting đang giới hạn số lượt tóm tắt."

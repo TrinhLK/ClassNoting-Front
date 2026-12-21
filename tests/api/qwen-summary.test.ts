@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { POST } from "@/app/api/gemini/route";
 import { memoryFirestore } from "@/tests/helpers/admin-firestore";
 import { makeRequest } from "@/tests/helpers/fixtures";
+import { liveSummaryIssue } from "@/app/lib/live-summary-status";
 
 const state = vi.hoisted(() => ({ store: new Map<string, any>(), db: null as any }));
 vi.mock("@/app/lib/firebase-admin", () => ({ getAdminDb: () => state.db }));
@@ -218,6 +219,16 @@ it("does not apply the Gemini daily ceiling to Qwen or bypass the Qwen room rate
   const counters = Array.from(state.store.keys());
   expect(counters.some(key => key.startsWith("server_ai_execution/qwen-room-"))).toBe(true);
   expect(counters.some(key => key.startsWith("server_ai_execution/room-"))).toBe(false);
+});
+
+it("keeps retrying the VPS if it went offline while Gemini was out of daily quota", async () => {
+  vi.stubEnv("GEMINI_ACCOUNT_DAILY_UNITS", "0");
+  fetchMock.mockResolvedValueOnce(new Response("", { status: 503 })).mockResolvedValueOnce(completion(source));
+  const first = await POST(makeRequest(live));
+  expect(first.status).toBe(429);
+  expect(liveSummaryIssue(await first.json(), 4)).toMatchObject({ automatic: true, retryAt: expect.any(Number) });
+  expect((await POST(makeRequest(live))).status).toBe(200);
+  expect(calls()).toEqual([qwenUrl, qwenUrl]);
 });
 
 it("waits for Qwen after a full-summary queue rejection", async () => {

@@ -103,7 +103,14 @@ export function qwenSummary(mode: Mode, requestId: string, signal: AbortSignal, 
         signal.throwIfAborted();
         if (!(error instanceof QwenUnavailable)) throw error;
         console.info("[qwen-summary]", { requestId, mode, event: "fallback", reason: error.message, durationMs: performance.now() - startedAt });
-        return fallback();
+        try {
+          return await fallback();
+        } catch (fallbackError) {
+          if (mode === "segment" && fallbackError instanceof AiAccountError && fallbackError.code === "AI_DAILY_LIMIT") {
+            throw new AiAccountError("AI_QWEN_OFFLINE_GEMINI_LIMIT", "VPS chưa kết nối được và Gemini dự phòng đã hết hạn mức ngày.", 429);
+          }
+          throw fallbackError;
+        }
       }
     },
   };
