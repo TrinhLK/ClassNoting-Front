@@ -4,8 +4,9 @@ import {fillWordTemplate,wordTemplateSlots,selectWordForm,wordTemplateForms} fro
 import {validWordSlots,validateWordEdits,wordFillPrompt} from "@/app/lib/docx/wordFillPrompt";
 const wrap=(body:string)=>`<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1418"/></w:sectPr></w:body></w:document>`;
 const paragraph='<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman"/><w:sz w:val="28"/></w:rPr><w:t>Học viên </w:t></w:r><w:r><w:rPr><w:b/><w:i/></w:rPr><w:t>Nguyễn </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>Văn An</w:t></w:r><w:r><w:t>, đã trình bày.</w:t></w:r></w:p>';
+const sourceNumbering='<?xml version="1.0"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="3"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum><w:num w:numId="7"><w:abstractNumId w:val="3"/></w:num></w:numbering>';
 async function word(body=paragraph) {
- const z=new JSZip();z.file('word/document.xml',wrap(body));z.file('word/styles.xml','source styles');z.file('word/numbering.xml','source lists');z.file('word/header1.xml','source header');z.file('word/media/a.png',new Uint8Array([1,2,3]));z.file('[Content_Types].xml','source types');
+ const z=new JSZip();z.file('word/document.xml',wrap(body));z.file('word/styles.xml','source styles');z.file('word/numbering.xml',sourceNumbering);z.file('word/header1.xml','source header');z.file('word/media/a.png',new Uint8Array([1,2,3]));z.file('[Content_Types].xml','source types');
  return new Blob([await z.generateAsync({type:'arraybuffer'})]);
 }
 it('patches a name split across styled runs without reconstructing other package parts or formatting',async()=>{
@@ -80,14 +81,39 @@ it('turns multi-line filled content into justified paragraphs with real bullets,
  expect(xml).not.toMatch(/\*\*|cn:p|<w:br\/>|>- /);
  for(const p of paragraphs) {expect(p).toContain('<w:jc w:val="both"/>');expect(p).toMatch(/<w:spacing [^>]*w:after="(60|120)"/);expect(p.indexOf('<w:spacing')).toBeLessThan(p.indexOf('<w:jc'));expect(p.indexOf('<w:jc')).toBeLessThan(p.indexOf('<w:rPr>'));}
  expect(paragraphs[0]).toContain('<w:rPr><w:b/><w:bCs/><w:sz w:val="26"/></w:rPr><w:t xml:space="preserve">1. Tóm tắt:</w:t>');
- expect(paragraphs[1]).toContain('<w:ind w:left="567" w:hanging="283"/>');
- expect(paragraphs[1]).toContain('<w:t>•</w:t><w:tab/>');
+ expect(paragraphs[1]).toMatch(/<w:numPr><w:ilvl w:val="0"\/><w:numId w:val="\d+"\/><\/w:numPr>/);
+ expect(paragraphs[1]).not.toContain('<w:ind');expect(xml).not.toContain('•');
  expect(paragraphs[1]).toContain('<w:i/><w:iCs/><w:sz w:val="26"/></w:rPr><w:t xml:space="preserve">rất</w:t>');
  expect(paragraphs[2]).toContain('Ý 5*3 thứ hai');
- expect((await wordTemplateSlots(output)).map(s=>s.text)).toEqual(['1. Tóm tắt:','•Bối cảnh: SME rất bận','•Ý 5*3 thứ hai']);
+ expect((await wordTemplateSlots(output)).map(s=>s.text)).toEqual(['1. Tóm tắt:','Bối cảnh: SME rất bận','Ý 5*3 thứ hai']);
 });
 it('keeps short single-line replacements in place without changing paragraph layout',async()=>{
  const output=await fillWordTemplate(await word(),[{id:'p0',find:'Nguyễn Văn An',text:'Lê Văn Bình',literal:true}]);
  const xml=await (await JSZip.loadAsync(await output.arrayBuffer())).file('word/document.xml')!.async('string');
  expect(xml).not.toContain('<w:spacing');expect(xml.match(/<w:p>/g)).toHaveLength(1);
+});
+it('adds a real multi-level Word bullet list and nests ideas under a bold label',async()=>{
+ const file=await word('<w:p><w:r><w:t>(Nhận xét)</w:t></w:r></w:p>');
+ const text='2. Ý kiến:\n- **TS. A (Phản biện):**\n- Ý một\n  - Ý con\n- Ý hai\n- **PGS. B (Chủ tịch):**\n- Ý ba\n- **Người hướng dẫn:** ý riêng\n- Ý bốn';
+ const output=await fillWordTemplate(file,[{id:'p0',find:'(Nhận xét)',text,literal:true}]);
+ const z=await JSZip.loadAsync(await output.arrayBuffer());
+ const xml=await z.file('word/document.xml')!.async('string');
+ expect([...xml.matchAll(/<w:ilvl w:val="(\d)"\/>/g)].map(m=>m[1])).toEqual(['0','1','2','1','0','1','0','0']);
+ const numId=/<w:numId w:val="(\d+)"\/>/.exec(xml)![1];
+ const numbering=await z.file('word/numbering.xml')!.async('string');
+ expect(numbering).toContain('<w:num w:numId="7"><w:abstractNumId w:val="3"/></w:num>');expect(numbering.lastIndexOf('<w:abstractNum ')).toBeLessThan(numbering.indexOf('<w:num '));expect(Number(numId)).toBeGreaterThan(7);
+ expect(numbering).toMatch(new RegExp(`<w:num w:numId="${numId}"><w:abstractNumId w:val="\\d+"/></w:num>`));
+ expect(numbering).toContain('<w:numFmt w:val="bullet"/>');
+});
+it('creates numbering.xml with its relationship and content type when the template has none',async()=>{
+ const z0=new JSZip();z0.file('word/document.xml',wrap('<w:p><w:r><w:t>X</w:t></w:r></w:p>'));
+ z0.file('word/_rels/document.xml.rels','<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="x" Target="styles.xml"/></Relationships>');
+ z0.file('[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>');
+ const output=await fillWordTemplate(new Blob([await z0.generateAsync({type:'arraybuffer'})]),[{id:'p0',find:'X',text:'- a\n- b',literal:true}]);
+ const z=await JSZip.loadAsync(await output.arrayBuffer());
+ expect(await z.file('word/_rels/document.xml.rels')!.async('string')).toContain('Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"');
+ expect(await z.file('[Content_Types].xml')!.async('string')).toContain('PartName="/word/numbering.xml"');
+ const numbering=await z.file('word/numbering.xml')!.async('string');
+ expect(new DOMParser().parseFromString(numbering,'application/xml').getElementsByTagName('parsererror')).toHaveLength(0);
+ expect(numbering.indexOf('<w:abstractNum ')).toBeLessThan(numbering.indexOf('<w:num '));
 });

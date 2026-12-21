@@ -1,5 +1,5 @@
 import JSZip from "jszip";
-import { formatFilledParagraph, PARAGRAPH_MARK } from "./wordRichText";
+import { attachBulletList, formatFilledParagraph, PARAGRAPH_MARK } from "./wordRichText";
 
 export const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 export type WordSource = { path: string; name: string; formIndex?: number };
@@ -159,6 +159,7 @@ export async function fillWordTemplate(file:Blob,edits:WordEdit[]):Promise<Blob>
     changed=formatFilledParagraph(changed,p.prefix);
     output=output.slice(0,p.start)+changed+output.slice(p.end);
   }
+  output=await attachBulletList(zip,output);
   zip.file("word/document.xml",output);
   // DOTX and DOCX share WordprocessingML, but the download must identify itself as a document.
   const types=zip.file("[Content_Types].xml");

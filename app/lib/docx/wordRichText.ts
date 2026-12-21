@@ -153,7 +153,20 @@ function inlineMarkdown(text: string): Piece[] {
   return pieces.map((p) => ({ ...p, text: p.text.replace(/\*\*/g, "") }));
 }
 
-type Line = { paragraph: string; bullet: boolean; heading: boolean; split: boolean };
+type Line = {
+  paragraph: string;
+  bullet: boolean;
+  heading: boolean;
+  split: boolean;
+  indent: number;
+  label: boolean;
+  lead: boolean;
+  level: number;
+};
+
+/** Stands for the bullet list's w:numId until the filler knows which id is free. */
+export const BULLET_NUM_ID = "__cn_bullet_num__";
+const BULLET_CHARS = ["•", "◦", "▪"];
 
 /** Rewrite one run so Markdown emphasis becomes run properties. */
 function formatRun(run: string, p: string, forceBold: boolean) {
@@ -273,6 +286,11 @@ export function formatFilledParagraph(xml: string, p: string): string {
     let paragraph = segment,
       bullet = false,
       heading = false;
+    const indent = (/^[ \t]*/.exec(text)![0].match(/\t| {1,2}/g) || []).length;
+    // "- **TS. A (Phản biện):**" introduces the ideas below it.
+    const label = /^\s*[-*•+]\s+\*\*[^*]+\*\*\s*$/.test(text) && /:\s*\**\s*$/.test(text);
+    // "- **Ý kiến người hướng dẫn:** ..." starts a new speaker, not an idea under the last one.
+    const lead = /^\s*[-*•+]\s+\*\*[^*]+:\s*\*\*\s*\S/.test(text);
     if (/^\s*[-*•+]\s+\S/.test(text) && !/^\s*\*\*/.test(text)) {
       bullet = true;
       paragraph = dropPrefix(paragraph, p, /^\s*[-*•+]\s+/);
@@ -280,8 +298,30 @@ export function formatFilledParagraph(xml: string, p: string): string {
       heading = true;
       paragraph = dropPrefix(paragraph, p, /^\s*#{1,6}\s+/);
     }
-    return { paragraph, bullet, heading, split };
+    return { paragraph, bullet, heading, split, indent, label, lead, level: 0 };
   });
+  // Indentation gives nesting; ideas under a bold label line sit one level below it.
+  let labelAt: { indent: number; level: number } | null = null;
+  const stack: { indent: number; level: number }[] = [];
+  for (const line of lines) {
+    if (!line.bullet) {
+      if (textOf(line.paragraph, p).trim()) {
+        labelAt = null;
+        stack.length = 0;
+      }
+      continue;
+    }
+    while (stack.length && stack.at(-1)!.indent > line.indent) stack.pop();
+    const same = stack.at(-1)?.indent === line.indent ? stack.pop() : undefined;
+    let level = same ? same.level : stack.length ? stack.at(-1)!.level + 1 : 0;
+    if (labelAt && line.indent === labelAt.indent)
+      level = line.label || line.lead ? labelAt.level : labelAt.level + 1;
+    else if (labelAt && line.indent < labelAt.indent) labelAt = null;
+    line.level = Math.min(level, 8);
+    stack.push({ indent: line.indent, level: line.level });
+    if (line.label) labelAt = { indent: line.indent, level: line.level };
+    else if (line.lead && labelAt?.indent === line.indent) labelAt = null;
+  }
   const jc = /<[\w.-]+:jc\s+[^>]*val="(\w+)"/.exec(pPrInner)?.[1];
   const flowing = !jc || ["left", "start", "both", "distribute"].includes(jc);
   const longText = textOf(body, p).length > 120;
@@ -301,17 +341,13 @@ export function formatFilledParagraph(xml: string, p: string): string {
       if (flowing && (split || longText)) add.jc = `<${p}:jc ${p}:val="both"/>`;
       if (split)
         add.spacing = `<${p}:spacing ${p}:before="0" ${p}:after="${line.bullet ? 60 : 120}" ${p}:line="276" ${p}:lineRule="auto"/>`;
-      if (line.bullet) add.ind = `<${p}:ind ${p}:left="567" ${p}:hanging="283"/>`;
-      const pPr = Object.keys(add).length ? setProps(pPrInner, add, PPR_ORDER) : pPrInner;
-      let content = runs;
       if (line.bullet) {
-        const rPr =
-          new RegExp(`<${re(p)}:r(?:\\s[^>]*)?>(<${re(p)}:rPr>[\\s\\S]*?</${re(p)}:rPr>)?`).exec(
-            runs,
-          )?.[1] ?? "";
-        const plain = rPr.replace(new RegExp(`<${re(p)}:(?:b|bCs|i|iCs)(?:\\s[^>]*)?/>`, "g"), "");
-        content = `<${p}:r>${plain}<${p}:t>•</${p}:t><${p}:tab/></${p}:r>` + runs;
+        // Indents come from the list level, so Tab / Shift+Tab in Word changes the level.
+        add.numPr = `<${p}:numPr><${p}:ilvl ${p}:val="${line.level}"/><${p}:numId ${p}:val="${BULLET_NUM_ID}"/></${p}:numPr>`;
+        add.ind = null;
       }
+      const pPr = Object.keys(add).length ? setProps(pPrInner, add, PPR_ORDER) : pPrInner;
+      const content = runs;
       return (
         (index === 0 ? open : `<${p}:p>`) +
         (pPr ? `<${p}:pPr>${pPr}</${p}:pPr>` : "") +
@@ -320,4 +356,80 @@ export function formatFilledParagraph(xml: string, p: string): string {
       );
     })
     .join("");
+}
+
+const NUMBERING_TYPE =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml";
+const NUMBERING_REL =
+  "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
+type Zip = {
+  file(name: string): { async(type: "string"): Promise<string> } | null;
+  file(name: string, data: string): unknown;
+};
+
+/**
+ * Give the document a multi-level bullet list (adding numbering.xml if the template has none)
+ * and point every bullet paragraph at it.
+ */
+export async function attachBulletList(zip: Zip, documentXml: string): Promise<string> {
+  if (!documentXml.includes(BULLET_NUM_ID)) return documentXml;
+  const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const levels = Array.from({ length: 9 }, (_, i) => {
+    const left = 567 + i * 567;
+    return `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="${BULLET_CHARS[i % 3]}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${left}" w:hanging="283"/></w:pPr><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman" w:hint="default"/><w:b w:val="0"/><w:i w:val="0"/></w:rPr></w:lvl>`;
+  }).join("");
+  const numbering = zip.file("word/numbering.xml");
+  let xml = numbering ? await numbering.async("string") : "";
+  const np = (/<([\w.-]+):numbering\b/.exec(xml)?.[1] ?? "w") as string;
+  const ids = (name: string) =>
+    [
+      ...xml.matchAll(new RegExp(`<${re(np)}:${name}\\b[^>]*\\s${re(np)}:${name}Id="(\\d+)"`, "g")),
+    ].map((m) => Number(m[1]));
+  const abstractId = Math.max(0, ...ids("abstractNum").map((n) => n + 1), 9000);
+  const numId = Math.max(0, ...ids("num").map((n) => n + 1), 9000);
+  const abstract =
+    `<w:abstractNum w:abstractNumId="${abstractId}"><w:multiLevelType w:val="hybridMultilevel"/>${levels}</w:abstractNum>`.replace(
+      /(<\/?)w:|(\s)w:/g,
+      (_, a, b) => (a ?? b) + np + ":",
+    );
+  const num = `<${np}:num ${np}:numId="${numId}"><${np}:abstractNumId ${np}:val="${abstractId}"/></${np}:num>`;
+  if (!xml) {
+    xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="${W}">${abstract}${num}</w:numbering>`;
+    const relsName = "word/_rels/document.xml.rels";
+    const rels = zip.file(relsName);
+    let relsXml = rels
+      ? await rels.async("string")
+      : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+    if (!relsXml.includes(NUMBERING_REL)) {
+      let id = 1;
+      while (relsXml.includes(`Id="rId${id}"`)) id++;
+      relsXml = relsXml.replace(
+        "</Relationships>",
+        `<Relationship Id="rId${id}" Type="${NUMBERING_REL}" Target="numbering.xml"/></Relationships>`,
+      );
+      zip.file(relsName, relsXml);
+    }
+    const types = zip.file("[Content_Types].xml");
+    if (types) {
+      const typesXml = await types.async("string");
+      if (!typesXml.includes("/word/numbering.xml"))
+        zip.file(
+          "[Content_Types].xml",
+          typesXml.replace(
+            "</Types>",
+            `<Override PartName="/word/numbering.xml" ContentType="${NUMBERING_TYPE}"/></Types>`,
+          ),
+        );
+    }
+  } else {
+    // Schema order: every abstractNum comes before the first num.
+    const firstNum = new RegExp(`<${re(np)}:num[\\s>]`).exec(xml);
+    const end = xml.lastIndexOf(`</${np}:numbering>`);
+    if (end < 0) throw new Error("Mẫu Word có danh sách đánh số không hợp lệ.");
+    xml = xml.slice(0, end) + num + xml.slice(end);
+    const at = firstNum ? firstNum.index : end;
+    xml = xml.slice(0, at) + abstract + xml.slice(at);
+  }
+  zip.file("word/numbering.xml", xml);
+  return documentXml.split(BULLET_NUM_ID).join(String(numId));
 }
