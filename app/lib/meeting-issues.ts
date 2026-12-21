@@ -67,7 +67,7 @@ const guidance: Record<string, Guidance> = {
   AI_TEMPLATE_INVALID: fixTemplate,
   AI_TEMPLATE_CHANGED: fixTemplate,
   AI_TEMPLATE_VERSION_REQUIRED: { text: "Tải lại trang để cập nhật ứng dụng, sau đó chọn lại mẫu biên bản." },
-  AI_SUMMARY_INVALID: checkOutput,
+  AI_SUMMARY_INVALID: { text: "Thử tóm tắt lại. Nếu lỗi lặp lại, gửi báo lỗi từ thông báo này để quản trị viên tra theo mã tham chiếu." },
   AI_OUTPUT_INVALID: checkOutput,
   WORD_FILL_INVALID: { text: "Mở lại biên bản rồi tải Word lại. Nếu vẫn lỗi, kiểm tra mẫu Word và chọn lại mẫu khi tạo biên bản." },
   AI_TIMEOUT: checkResult,

@@ -218,3 +218,36 @@ it("leaves the Gemini quota available when Qwen exhausts its room quota", async 
   expect(counters.some(key => key.startsWith("server_ai_execution/qwen-room-"))).toBe(true);
   expect(counters.some(key => key.startsWith("server_ai_execution/room-"))).toBe(true);
 });
+
+it("corrects a uniquely grounded Gemini quote and omits unsupported rows with a visible note", async () => {
+  const unrelated = "Minh sẽ gửi báo cáo nghiệm thu.";
+  state.store.get(meetingPath).segments = segments([unrelated, source, unrelated]);
+  vi.stubEnv("QWEN_SUMMARIES_ENABLED", "false");
+  const items = [
+    { section: 0, source: 0, quote: source, values: ["Đã chốt kiểm thử API"] },
+    { section: 0, source: 1, quote: unrelated, values: ["Trích dẫn có nhiều nguồn"] },
+    { section: 0, source: 1, quote: source, values: ["Chi phí 700 triệu"] },
+    { section: 0, source: 1, quote: "Trích dẫn không có trong transcript", values: ["Không được lưu"] },
+  ];
+  fetchMock.mockResolvedValueOnce(completion("\x60\x60\x60json\n" + JSON.stringify({ items }) + "\n\x60\x60\x60"));
+
+  const response = await POST(makeRequest(full));
+  expect(response.status).toBe(200);
+  const { summary } = await response.json();
+  expect(summary).toContain("[02:16] Đã chốt kiểm thử API");
+  expect(summary).toContain("Đã bỏ 3 mục");
+  expect(summary).not.toMatch(/700 triệu|Không được lưu|Trích dẫn có nhiều nguồn/);
+  expect(state.store.get(meetingPath)).toMatchObject({ status: "completed", summary });
+  expect(calls()).toEqual([geminiUrl]);
+  expect(JSON.parse(requestBody().messages[1].content).evidence[1].source).toBe(1);
+});
+
+it("preserves the previous report when Gemini returns only rows that fail grounding", async () => {
+  vi.stubEnv("QWEN_SUMMARIES_ENABLED", "false");
+  fetchMock.mockResolvedValueOnce(completion(row(source, "Chi phí 700 triệu")));
+
+  const response = await POST(makeRequest(full));
+  expect(response.status).toBe(422);
+  expect(await response.json()).toMatchObject({ code: "AI_SUMMARY_INVALID", error: expect.stringContaining("Không có mục nào") });
+  expect(state.store.get(meetingPath)).toMatchObject({ status: "completed", summary: "Biên bản đã lưu" });
+});
