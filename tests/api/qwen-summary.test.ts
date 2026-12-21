@@ -154,13 +154,14 @@ it.each([["length", row()], ["stop", row("Trích dẫn không tồn tại")], ["
   expect(requestBody(1).response_format.type).toBe("json_schema");
 });
 
-it("sends oversized meetings to Gemini in full, without sending partial data to Qwen", async () => {
+it("uses Qwen for the first batch and Gemini for the rest of a long meeting", async () => {
   const rows = segments(Array.from({ length: 9 }, () => source + " Kiểm tra tích hợp.".repeat(220)));
   state.store.get(meetingPath).segments = rows;
-  fetchMock.mockResolvedValueOnce(completion(row()));
+  fetchMock.mockImplementation(async () => completion(row()));
   expect((await POST(makeRequest(full))).status).toBe(200);
-  expect(calls()).toEqual([geminiUrl]);
-  expect(JSON.parse(requestBody().messages[1].content).evidence).toHaveLength(rows.length);
+  expect(calls().sort()).toEqual([geminiUrl, qwenUrl].sort());
+  const processed = fetchMock.mock.calls.flatMap((_, index) => JSON.parse(requestBody(index).messages[1].content).evidence);
+  expect(processed).toHaveLength(rows.length);
 });
 
 it("preserves the saved report and marks the operation failed when both providers fail", async () => {
@@ -250,4 +251,50 @@ it("preserves the previous report when Gemini returns only rows that fail ground
   expect(response.status).toBe(422);
   expect(await response.json()).toMatchObject({ code: "AI_SUMMARY_INVALID", error: expect.stringContaining("Không có mục nào") });
   expect(state.store.get(meetingPath)).toMatchObject({ status: "completed", summary: "Biên bản đã lưu" });
+});
+
+it.each([
+  { count: 616, qwenFails: false, geminiCalls: 2, end: "[51:15]" },
+  { count: 616, qwenFails: true, geminiCalls: 3, end: "[51:15]" },
+  { count: 1501, qwenFails: false, geminiCalls: 4, end: "[125:00]" },
+])("covers all $count paged transcript rows when the first Qwen batch fails=$qwenFails", async ({ count, qwenFails, geminiCalls, end }) => {
+  const input = Array.from({ length: count }, (_, i) => `Nhóm kiểm thử đề mục số ${i} trước khi phát hành thư viện. Nội dung thuộc về cuộc họp giả lập.`);
+  const rows = input.map((text, i) => ({ text, speakerId: "s", start: i * 5, end: i * 5 + 1 }));
+  const generation = "synthetic-616";
+  state.store.set(meetingPath, { ...state.store.get(meetingPath), contentPaged: true, contentGeneration: generation, segments: [] });
+  for (let offset = 0; offset < rows.length; offset += 50) {
+    state.store.set(`${meetingPath}/content/${offset}`, {
+      generation, index: offset, segments: rows.slice(offset, offset + 50),
+    });
+  }
+  fetchMock.mockImplementation(async (url, options) => {
+    if (url === qwenUrl && qwenFails) return new Response("", { status: 429 });
+    const batch = JSON.parse(JSON.parse(options.body).messages[1].content).evidence;
+    const index = batch.length - 1;
+    return completion(JSON.stringify({ items: [{ section: 0, source: index, quote: batch[index].text, values: [batch[index].text] }] }));
+  });
+
+  const response = await POST(makeRequest(full));
+
+  expect(response.status).toBe(200);
+  const { summary } = await response.json();
+  expect(summary).toContain(end);
+  expect(summary).toContain(input.at(-1));
+  expect(calls().filter(url => url === qwenUrl)).toHaveLength(1);
+  expect(calls().filter(url => url === geminiUrl)).toHaveLength(geminiCalls);
+  const processed = fetchMock.mock.calls.flatMap(([url], index) =>
+    qwenFails && url === qwenUrl ? [] : JSON.parse(requestBody(index).messages[1].content).evidence.map((row: { text: string }) => row.text));
+  expect(processed.sort()).toEqual(input.sort());
+  expect(state.store.get(meetingPath)).toMatchObject({ status: "completed", summary, summaryProgress: { stage: "completed" } });
+});
+
+it("keeps the saved report if a Gemini batch fails after Qwen generated its part", async () => {
+  const extra = " Kiểm tra tích hợp.".repeat(215);
+  state.store.get(meetingPath).segments = segments(Array.from({ length: 20 }, () => source + extra));
+  fetchMock.mockImplementation(async url => url === qwenUrl ? completion(row()) : new Response("", { status: 503 }));
+
+  expect((await POST(makeRequest(full))).status).toBe(503);
+  expect(calls()).toContain(qwenUrl);
+  expect(calls()).toContain(geminiUrl);
+  expect(state.store.get(meetingPath)).toMatchObject({ status: "completed", summary: "Biên bản đã lưu", summaryProgress: { stage: "failed" } });
 });
