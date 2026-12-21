@@ -18,7 +18,7 @@ export default function TemplateManagerModal({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onSelectTemplate: (template: MeetingTemplate, detailed?: boolean) => void;
+  onSelectTemplate: (template: MeetingTemplate) => void;
   actionText?: string;
   actionIcon?: "check" | "sparkles";
 }) {
@@ -27,7 +27,6 @@ export default function TemplateManagerModal({
 
   const [templates, setTemplates] = useState<MeetingTemplate[]>(DEFAULT_TEMPLATES);
   const [selectedTemplate, setSelectedTemplate] = useState<MeetingTemplate>(DEFAULT_TEMPLATES[0]);
-  const [detailed, setDetailed] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Create Template Form
@@ -395,21 +394,15 @@ export default function TemplateManagerModal({
                 <div className="flex-1 overflow-y-auto bg-slate-50 rounded-xl border p-6">
                   {selectedTemplate.sourceFileName && !selectedTemplate.wordSource && <p className="mb-3 text-sm text-amber-800">Mẫu cũ chỉ lưu phần chữ. Hãy tải lại file Word gốc để xuất DOCX giữ đúng định dạng.</p>}
                   <TemplateLayoutPreview layout={selectedLayout} />
+                  <p className="mt-3 text-sm text-slate-600">AI sẽ đọc toàn bộ bản ghi theo mẫu này. Cuộc họp dài có thể mất nhiều phút. Hãy giữ tab mở đến khi hoàn tất.</p>
                 </div>
-                <label className="mt-3 flex items-start gap-2 text-sm text-slate-700">
-                  <input type="checkbox" className="mt-1" checked={detailed} onChange={e => setDetailed(e.target.checked)} />
-                  <span>Phân tích chi tiết từng phần (có thể mất nhiều phút)
-                    <span className="mt-1 block text-xs text-slate-500">Mặc định là bản nhanh với trích đoạn theo mẫu. Nếu AI chậm, hệ thống chỉ lưu trích đoạn. Bản mới sẽ thay biên bản hiện tại.</span>
-                  </span>
-                </label>
-                <div className="mt-3 flex justify-end">
+                <div className="mt-6 flex justify-end">
                   <button
                     onClick={async () => {
                       if (isSubmitting || !selectedLayout.spec) return;
                       setIsSubmitting(true);
                       try {
-                        if (detailed) await onSelectTemplate(selectedTemplate, true);
-                        else await onSelectTemplate(selectedTemplate);
+                        await onSelectTemplate(selectedTemplate);
                       } catch (e) {
                         console.error("[template] select error:", e);
                         setIsSubmitting(false);

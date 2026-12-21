@@ -14,7 +14,7 @@ import LiveStatusBar from "./Live/StatusBar";
 import TranscriptView from "./Live/TranscriptView";
 import LVSummaryPanel from "./Live/LVSummaryPanel";
 import LiveSummaryNotice from "./Live/LiveSummaryNotice";
-import { LIVE_SUMMARY_INTERVAL_MS, liveSummaryIssue, type LiveSummaryIssue } from "../lib/live-summary-status";
+import { LIVE_SUMMARY_INTERVAL_MS, liveBatchLength, liveContext, liveSummaryIssue, type LiveSummaryIssue } from "../lib/live-summary-status";
 import MeetActivityPanel from "./Live/MeetActivityPanel";
 import { MEETING_STATUS } from "../lib/constants";
 import { createAiSessionId } from "../lib/ai-session";
@@ -149,56 +149,46 @@ export default function LiveRecordingState({
   const bufferTextRef = useRef("");
   // Independent of the public live-share ID; retained across pause/resume.
   const aiSessionIdRef = useRef<string | null>(null);
-  const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const wordCountRef = useRef(0);
+  const summaryTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const recentInsights = useRef<string[]>([]);
   const summaryBusyRef = useRef<string | null>(null);
   const summaryIssueRef = useRef<LiveSummaryIssue | null>(null);
   const summaryFailuresRef = useRef(0);
   const nextSummaryAtRef = useRef(0);
   const pendingSummaryRef = useRef<{ text: string; timestamp: number } | null>(null);
 
-  const isInterimActiveRef = useRef(false);
-  const flushDeferredCountRef = useRef(0);
-
-  // 1. Hàm gọi API tóm tắt
-  const flushBuffer = useCallback(async function flush(force = false, manual = false) {
+  const flushBuffer = useCallback(async function flush(manual = false) {
     if (!premiumRef.current || summaryBusyRef.current || captureCancelled.current || saveInFlight.current) return;
     const issue = summaryIssueRef.current;
     if (issue && !manual && !issue.automatic) return;
     const earliest = Math.max(nextSummaryAtRef.current, issue?.retryAt ?? 0);
-    if (!pendingSummaryRef.current && wordCountRef.current < (force ? 2 : 10)) return;
+    if (!pendingSummaryRef.current && !bufferTextRef.current.trim()) return;
     if (earliest > Date.now()) {
       if (manual && !issue?.automatic) return;
-      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = setTimeout(() => void flush(force), earliest - Date.now());
+      if (summaryTimerRef.current) clearTimeout(summaryTimerRef.current);
+      summaryTimerRef.current = setTimeout(() => void flush(), earliest - Date.now());
       return;
     }
-    if (!force && isInterimActiveRef.current && ++flushDeferredCountRef.current <= 5) {
-      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = setTimeout(() => void flush(), 2000);
-      return;
-    }
-    flushDeferredCountRef.current = 0;
     const sessionId = aiSessionIdRef.current ??= createAiSessionId("live");
     summaryBusyRef.current = sessionId;
     nextSummaryAtRef.current = Date.now() + LIVE_SUMMARY_INTERVAL_MS;
     const id = Date.now();
     if (!pendingSummaryRef.current) {
       const text = bufferTextRef.current.trim();
-      const cut = text.length > 5000 ? Math.max(text.lastIndexOf("\n", 5000), 2500) : text.length;
+      const cut = liveBatchLength(text);
       pendingSummaryRef.current = { text: text.slice(0, cut), timestamp: latestStateRef.current.timer };
       bufferTextRef.current = text.slice(cut).trimStart();
-      wordCountRef.current = bufferTextRef.current.split(/\s+/).filter(Boolean).length;
     }
     const batch = pendingSummaryRef.current;
     if (manual) summaryFailuresRef.current = 0;
     setSummaries(prev => [...prev, { id, content: "Đang tóm tắt…", isLoading: true, timestamp: batch.timestamp }]);
     try {
-      const previous = latestStateRef.current.summaries.filter(s => !s.isLoading && !s.failed).at(-1)?.content ?? "";
+      const previous = liveContext(recentInsights.current);
       const scope = extensionSessionId ? { kind: "extension" as const, id: extensionSessionId }
         : { kind: "live" as const, id: liveSessionIdRef.current || "" };
       const summary = await requestSegmentSummary(batch.text, sessionId, previous, scope);
       if (aiSessionIdRef.current !== sessionId) return;
+      if (summary) recentInsights.current = [...recentInsights.current.slice(-2), summary];
       pendingSummaryRef.current = null;
       summaryIssueRef.current = null;
       summaryFailuresRef.current = 0;
@@ -214,40 +204,22 @@ export default function LiveRecordingState({
     } finally {
       if (summaryBusyRef.current === sessionId) summaryBusyRef.current = null;
       if (aiSessionIdRef.current === sessionId && !captureCancelled.current && !saveInFlight.current
-        && (pendingSummaryRef.current || wordCountRef.current >= 10)) {
+        && (pendingSummaryRef.current || bufferTextRef.current.trim())) {
         void flush();
       }
     }
   }, [extensionSessionId]);
 
   const handleDeepgramFinal = useCallback(({ speaker, content }: { speaker: number; content: string }) => {
-    if (!premiumRef.current) return;
-    const formattedLine = `Speaker ${speaker}: ${content}`;
-    bufferTextRef.current = ((bufferTextRef.current ? bufferTextRef.current + "\n" : "") + formattedLine).slice(-100_000);
-
-    const newWords = content.trim().split(/\s+/).length;
-    wordCountRef.current += newWords;
-
-    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-
-    // RULE 3: Tràn ly (>80 từ) -> Ép tóm tắt ngay
-    if (wordCountRef.current > 80) {
-      flushBuffer(true);
-      return;
+    if (!premiumRef.current || !content.trim()) return;
+    const formattedLine = `Speaker ${speaker}: ${content.trim()}`;
+    const wasIdle = !bufferTextRef.current && !pendingSummaryRef.current;
+    bufferTextRef.current += (bufferTextRef.current ? "\n" : "") + formattedLine;
+    // First speech starts the window. Later segments must not move its deadline.
+    if (wasIdle && (!nextSummaryAtRef.current || nextSummaryAtRef.current < Date.now())) {
+      nextSummaryAtRef.current = Date.now() + LIVE_SUMMARY_INTERVAL_MS;
     }
-
-    // [TINH CHỈNH TIMEOUT] 
-    // - Đủ 30 từ -> Chờ 2s (Siêu nhanh)
-    // - Ít từ -> Chờ 3s (Nhanh hơn nhiều so với 10s cũ)
-    // Lý do: Nếu người ta đã ngắt lời 3s nghĩa là hết ý rồi, tóm tắt luôn đi.
-    const isLongText = wordCountRef.current >= 30;
-    const timeoutMs = isLongText ? 2000 : 3000;
-
-    silenceTimerRef.current = setTimeout(() => {
-      // Hết giờ chờ -> Gọi hàm flush
-      // Lưu ý: Trong flushBuffer đã có logic check isInterimActiveRef để hoãn nếu cần
-      flushBuffer();
-    }, timeoutMs);
+    void flushBuffer();
   }, [flushBuffer]);
 
   const meetRecording = Boolean(extensionSessionId);
@@ -277,10 +249,7 @@ export default function LiveRecordingState({
   const resetTranscript = () => { localASR.resetTranscript(); remoteASR.resetTranscript(); };
 
 
-  useEffect(() => {
-    const hasInterim = interimContent && interimContent.trim().length > 0;
-    isInterimActiveRef.current = !!hasInterim;
-  }, [interimContent]);
+
 
   useEffect(() => {
     const handleVisibilityChange = async () => {
@@ -689,7 +658,7 @@ export default function LiveRecordingState({
     return () => {
       captureCancelled.current = true;
       aiSessionIdRef.current = null;
-      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      if (summaryTimerRef.current) clearTimeout(summaryTimerRef.current);
       handeFullStop();
     }
   }, [handeFullStop])
@@ -716,12 +685,12 @@ export default function LiveRecordingState({
     summaryIssueRef.current = null;
     summaryFailuresRef.current = 0;
     nextSummaryAtRef.current = 0;
-    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+    if (summaryTimerRef.current) clearTimeout(summaryTimerRef.current);
     setSummaryIssue(null);
     resetTranscript();
     setSummaries([]);
     bufferTextRef.current = "";
-    wordCountRef.current = 0;
+    recentInsights.current = [];
   }, [resetTranscript, confirm]);
 
   const handleSaveAndProcess = useCallback(async () => {
@@ -907,7 +876,7 @@ export default function LiveRecordingState({
       )}
 
       {summaryIssue && <LiveSummaryNotice issue={summaryIssue} isRecording={isRecording}
-        onRetry={() => void flushBuffer(true, true)} />}
+        onRetry={() => void flushBuffer(true)} />}
 
       {/* BODY */}
       <div className="grid flex-1 grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)] gap-4 overflow-hidden p-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] md:grid-rows-[auto_minmax(0,1fr)] md:gap-6">

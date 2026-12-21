@@ -62,12 +62,11 @@ it("reports the affected Word part and stores the sanitized file", async () => {
   await waitFor(() => expect(saveWordFile).toHaveBeenCalledWith(cleaned, file.name));
 });
 
-it("offers detailed analysis as an opt-in", async () => {
+it("always offers the complete transcript for a selected template", async () => {
   const select = vi.fn();
   render(<TemplateManagerModal isOpen onClose={vi.fn()} onSelectTemplate={select} />);
-  const detailed = await screen.findByRole("checkbox", { name: /Phân tích chi tiết/ });
-  expect(detailed).not.toBeChecked();
-  fireEvent.click(detailed);
+  expect(await screen.findByText(/AI sẽ đọc toàn bộ bản ghi/)).toBeTruthy();
+  expect(screen.queryByText(/bản nhanh/i)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /Sử dụng mẫu này/ }));
-  expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: "GENERAL" }), true);
+  expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: "GENERAL" }));
 });

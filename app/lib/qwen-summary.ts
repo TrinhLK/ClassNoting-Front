@@ -22,11 +22,10 @@ export function qwenSummary(mode: Mode, requestId: string, signal: AbortSignal, 
   if (process.env.QWEN_API_BASE_URL?.replace(/\/$/, "") !== API_BASE || !clientId || !clientSecret) {
     throw new AiAccountError("AI_QWEN_CONFIG", "Cấu hình truy cập Qwen4 chưa đầy đủ.", 503);
   }
-
+  const maxTokens = mode === "segment" ? 128 : 1024;
 
   return {
     async generate(task: ModelTask) {
-      const maxTokens = task.quick ? 180 : mode === "segment" ? 300 : 1024;
       const body = JSON.stringify({
         model: "qwen4-35b-a3b",
         messages: [{ role: "system", content: task.system }, { role: "user", content: task.data }],
@@ -64,7 +63,7 @@ export function qwenSummary(mode: Mode, requestId: string, signal: AbortSignal, 
           await response.body?.cancel().catch(() => {});
           const retryAfter = response.headers.get("retry-after");
           const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Math.min(Number(retryAfter), 30) : 15;
-          if (!task.quick && mode === "full" && attempt < 2) {
+          if (mode === "full" && attempt < 2) {
             await delay(seconds * 1000, undefined, { signal });
             continue;
           }

@@ -34,7 +34,7 @@ export default function EditorState({
   audioSrc: string,
   initialData: Meeting,
   onBack: () => void,
-  onSummarize: (meeting: Meeting, template?: MeetingTemplate, detailed?: boolean) => void
+  onSummarize: (meeting: Meeting, template?: MeetingTemplate) => void
 }) {
   const { user } = useAuth();
 
@@ -69,7 +69,6 @@ export default function EditorState({
   const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
 
   // --- TEMPLATE STATE ---
-  const [detailed, setDetailed] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<MeetingTemplate>(DEFAULT_TEMPLATES[0]);
   const [showTemplateModal, setShowTemplateModal] = useState(false);
 
@@ -445,13 +444,13 @@ export default function EditorState({
       } else {
         await saveMeeting(updated);
       }
-      onSummarize(updated, selectedTemplate, detailed);
+      onSummarize(updated, selectedTemplate);
       toast.info(`Đang tóm tắt theo mẫu: ${selectedTemplate.name}...`);
       onBack();
     } catch {
       toast.error("Không thể lưu transcript trước khi tóm tắt.");
     } finally { setIsSaving(false); }
-  }, [segments, speakers, title, selectedTemplate, detailed, initialData, onSummarize, toast, onBack, isSaving]);
+  }, [segments, speakers, title, selectedTemplate, initialData, onSummarize, toast, onBack, isSaving]);
 
   const handleViewTranscript = useCallback(() => {
     const txt = segments.map(s => {
@@ -682,8 +681,7 @@ export default function EditorState({
       <TemplateManagerModal
         isOpen={showTemplateModal}
         onClose={() => setShowTemplateModal(false)}
-        onSelectTemplate={(template, detailed) => {
-          setDetailed(!!detailed);
+        onSelectTemplate={(template) => {
           setSelectedTemplate(template);
           setShowTemplateModal(false);
         }}

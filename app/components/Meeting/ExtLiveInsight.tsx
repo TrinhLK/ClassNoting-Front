@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Sparkles, Loader2 } from "lucide-react";
 import { requestSegmentSummary } from "@/app/lib/api";
 import { createAiSessionId } from "@/app/lib/ai-session";
-import { LIVE_SUMMARY_INTERVAL_MS, liveSummaryIssue, type LiveSummaryIssue } from "@/app/lib/live-summary-status";
+import { LIVE_SUMMARY_INTERVAL_MS, liveBatchLength, liveContext, liveSummaryIssue, type LiveSummaryIssue } from "@/app/lib/live-summary-status";
 import type { ExtLiveSegment } from "@/app/lib/ext-sessions";
 import LiveSummaryNotice from "../Live/LiveSummaryNotice";
 
@@ -25,8 +25,9 @@ function Insights({ segments, extensionSessionId, compact }: {
   const [issue, setIssue] = useState<LiveSummaryIssue | null>(null);
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
-  const processed = useRef(0);
-  const queued = useRef<{ text: string; end: number } | null>(null);
+  const seen = useRef(new Set<string>());
+  const buffer = useRef("");
+  const queued = useRef<string | null>(null);
   const session = useRef<string | null>(null);
   const failures = useRef(0);
   const nextAt = useRef(0);
@@ -40,33 +41,35 @@ function Insights({ segments, extensionSessionId, compact }: {
   }, []);
 
   useEffect(() => {
-    if (busy || (issue && !issue.automatic)) return;
-    if (!queued.current) {
-      const fresh = pending.slice(processed.current);
-      if (fresh.map(segment => segment.text).join(" ").trim().split(/\s+/).length < 40) return;
-      const lines: string[] = [];
-      let length = 0;
-      for (const segment of fresh) {
-        const line = `${segment.speaker}: ${segment.text}`.slice(0, 5000);
-        if (lines.length && length + line.length + 1 > 5000) break;
-        lines.push(line);
-        length += line.length + 1;
+    // Extension snapshots roll over, so an array offset can silently stall.
+    const ids = new Set(pending.map(segment => segment.id));
+    const fresh = pending.filter(segment => !seen.current.has(segment.id));
+    seen.current = ids;
+    if (fresh.length) {
+      if (!buffer.current && !queued.current && nextAt.current < Date.now()) {
+        nextAt.current = Date.now() + LIVE_SUMMARY_INTERVAL_MS;
       }
-      queued.current = { text: lines.join("\n"), end: processed.current + lines.length };
+      const lines = fresh.map(segment => `${segment.speaker}: ${segment.text}`).join("\n");
+      buffer.current += (buffer.current ? "\n" : "") + lines;
     }
+    if (busy || (issue && !issue.automatic) || (!queued.current && !buffer.current)) return;
     const wait = Math.max(nextAt.current, issue?.retryAt ?? 0) - Date.now();
     if (wait > 0) {
       const timer = setTimeout(() => setTick(value => value + 1), wait);
       return () => clearTimeout(timer);
     }
+    if (!queued.current) {
+      const cut = liveBatchLength(buffer.current);
+      queued.current = buffer.current.slice(0, cut).trim();
+      buffer.current = buffer.current.slice(cut).trimStart();
+    }
     const batch = queued.current;
     nextAt.current = Date.now() + LIVE_SUMMARY_INTERVAL_MS;
     setBusy(true);
     const sessionId = session.current ??= createAiSessionId("live");
-    void requestSegmentSummary(batch.text, sessionId, insights.at(-1) ?? "", { kind: "extension", id: extensionSessionId })
+    void requestSegmentSummary(batch, sessionId, liveContext(insights.slice(-3)), { kind: "extension", id: extensionSessionId })
       .then(summary => {
         if (!mounted.current) return;
-        processed.current = batch.end;
         queued.current = null;
         failures.current = 0;
         setIssue(null);
@@ -94,7 +97,7 @@ function Insights({ segments, extensionSessionId, compact }: {
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         {!insights.length && !busy && !issue && (
           <p className="text-slate-400 italic text-center py-6 text-sm">
-            AI tóm tắt sẽ hiện sau khi có đủ nội dung nói...
+            AI tóm tắt theo nhịp 30 giây khi có lời mới.
           </p>
         )}
         {insights.map((insight, index) => (

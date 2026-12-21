@@ -363,84 +363,67 @@ it("counts Gemini once for a multipart re-summary and leaves the initial summary
   expect(allowance()[0][1]).toMatchObject({ used: 1 });
 });
 
-const quick = { ...full, summaryMode: "quick" };
-it("reads long paged sources and chat once per template with just one small inference", async () => {
+it("ignores legacy quick mode and processes all pages and chat with the selected custom template", async () => {
+  const { summaryTemplateVersion } = await import("@/app/lib/summary-template-spec");
+  const template = { structure: "# Phiên họp\n## Nội dung trao đổi\n## Quyết định" };
+  state.store.set("users/owner/templates/custom", template);
   const m = state.store.get(meetingPath);
   Object.assign(m, { contentPaged: true, contentGeneration: "g", segments: [], summaryNeedsReview: true });
-  for (let i = 0; i < 120; i++) {
+  const input = Array.from({ length: 90 }, (_, i) => "Đây là ý kiến đầy đủ về dự án thứ " + i);
+  for (let i = 0; i < 3; i++) {
     state.store.set(meetingPath + "/content/g_" + i, { generation: "g", index: i,
-      segments: Array.from({ length: 50 }, (_, j) => ({ speakerId: "s", start: i * 50 + j,
-        text: i === 61 && j === 0 ? "Nhóm đã chốt phương án 35." : "Đang trao đổi về kế hoạch thử nghiệm số " + (i * 50 + j) })) });
+      segments: input.slice(i*30, (i+1)*30).map((text, j) => ({ speakerId: "s", start: i*30+j, text })) });
   }
-  state.store.set(meetingPath + "/content/g_chat", { generation: "g", index: 120,
-    chatMessages: [{ sender: "Minh", text: "Minh sẽ gửi báo cáo trước thứ năm.", timestamp: m.createdAt + 6100000 }] });
+  const chat = "Đây là thông báo cuối cùng.";
+  state.store.set(meetingPath + "/content/g_chat", { generation: "g", index: 3,
+    chatMessages: [{ sender: "Minh", text: chat, timestamp: m.createdAt + 100000 }] });
+  const received: string[] = [];
   fetchMock.mockImplementation(async (_, options) => {
-    const lines = JSON.parse(JSON.parse(options.body).messages[1].content);
-    expect(lines.length).toBeLessThanOrEqual(4);
-    return completion(JSON.stringify({ lines }));
+    const data = JSON.parse(JSON.parse(options.body).messages[1].content);
+    expect(data.sections.map((s: {title: string}) => s.title)).toEqual(["Nội dung trao đổi", "Quyết định"]);
+    received.push(...data.evidence.map((s: {text: string}) => s.text));
+    return completion(row(data.evidence[0].text, data.evidence[0].text));
   });
-  for (const id of ["GENERAL", "DAILY_STANDUP", "BRAINSTORMING", "BOARD_MEETING"]) {
-    const response = await POST(makeRequest({ ...quick, summaryTemplate: { id, custom: false } }));
-    expect(response.status).toBe(200);
-    const { summary } = await response.json();
-    if (id === "GENERAL") {
-      expect(summary).toContain("phương án 35");
-      expect(summary).toContain("Minh sẽ gửi");
-    }
-    expect(state.store.get(meetingPath)).toMatchObject({ summary, summaryNeedsReview: false });
-  }
-  expect(calls()).toEqual(Array(4).fill(qwenUrl));
-});
-
-it.each([429,504,524])("keeps timestamped extracts without Gemini or retries for quick mode on %i", async status => {
-  fetchMock.mockResolvedValueOnce(new Response("", { status }));
-  const response = await POST(makeRequest(quick));
-  expect(response.status).toBe(200);
-  const { summary } = await response.json();
-  expect(summary).toContain("chỉ gồm trích đoạn");
-  expect(summary).toContain("[01:06] Lan — " + source);
-  expect(calls()).toEqual([qwenUrl]);
-});
-
-it("uses compact Gemini only on an outage and discards invented text", async () => {
-  fetchMock.mockResolvedValueOnce(new Response("", { status: 502 })).mockResolvedValueOnce(completion('{"lines":["Duyệt chi 999 triệu"]}'));
-  const response = await POST(makeRequest(quick));
-  expect((await response.json()).summary).not.toContain("999");
-  expect(calls()).toEqual([qwenUrl, geminiUrl]);
-  expect(requestBody(1).max_tokens).toBe(180);
-});
-
-it("rejects a stale quick report if the source changes during inference", async () => {
-  fetchMock.mockImplementationOnce(async () => {
-    state.store.get(meetingPath).segments = segments(["Bản mới"]);
-    return completion('{"lines":[]}');
-  });
-  expect((await POST(makeRequest(quick))).status).toBe(409);
-  expect(state.store.get(meetingPath).summary).toBe("Biên bản đã lưu");
-});
-
-it("renders a custom table from verified sources and keeps negated decisions outside resolutions", async () => {
-  const { summaryTemplateVersion } = await import("@/app/lib/summary-template-spec");
-  const custom = { structure: "# Phiên họp\n## Quyết định\n## Nội dung\n| Người nói | Nội dung |\n| --- | --- |" };
-  state.store.set("users/owner/templates/custom", custom);
-  state.store.get(meetingPath).segments = segments(["Nhóm chưa thống nhất phương án A | B."]);
-  fetchMock.mockResolvedValueOnce(completion('{"lines":["thống nhất phương án A"]}'));
-  const res = await POST(makeRequest({ ...quick, summaryTemplate: { id: "custom", custom: true, version: await summaryTemplateVersion(custom) } }));
-  const { summary } = await res.json();
-  expect(summary).toContain("## Quyết định\n\nChưa tìm thấy");
-  expect(summary).toContain("| [01:06] Lan | Nhóm chưa thống nhất phương án A \\| B. |");
-});
-
-it("returns a quick report on the server AI deadline, without a second model request", async () => {
-  const timeout = AbortSignal.timeout.bind(AbortSignal);
-  const deadline = new AbortController();
-  vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms <= 41_000 ? deadline.signal : timeout(ms));
-  fetchMock.mockImplementationOnce(async () => {
-    deadline.abort(new DOMException("Timeout", "TimeoutError"));
-    throw deadline.signal.reason;
-  });
-  const res = await POST(makeRequest(quick));
+  const res = await POST(makeRequest({ ...full, summaryMode: "quick",
+    summaryTemplate: { id: "custom", custom: true, version: await summaryTemplateVersion(template) } }));
   expect(res.status).toBe(200);
-  expect((await res.json()).summary).toContain("chỉ gồm trích đoạn");
-  expect(calls()).toEqual([qwenUrl]);
+  expect(received).toEqual([...input, chat]);
+  const {summary} = await res.json();
+  expect(summary).toContain("# Phiên họp");
+  expect(state.store.get(meetingPath)).toMatchObject({summary, summaryNeedsReview: false});
+});
+
+it("splits a long single paragraph on timeout without discarding the tail", async () => {
+  const text = "Nội dung đầu tiên. ".repeat(20) + "Đến phần cuối cùng.";
+  state.store.get(meetingPath).segments = segments([text]);
+  fetchMock.mockResolvedValueOnce(new Response("", {status:504})).mockImplementation(async (_, options) => {
+    const part = JSON.parse(JSON.parse(options.body).messages[1].content).evidence[0].text;
+    return completion(row(part, part));
+  });
+  const res = await POST(makeRequest(full));
+  expect(res.status).toBe(200);
+  expect((await res.json()).summary).toContain("Đến phần cuối cùng");
+  expect(calls()).toEqual([qwenUrl, qwenUrl, qwenUrl]);
+});
+
+it("applies the host's selected template to an ended live transcript", async () => {
+  const {POST: summarize} = await import("@/app/api/live/[id]/summarize/route");
+  state.store.set("live_sessions/test-live", {hostId:"owner", status:"ended", startedAt:Date.now(), segments:segments([source])});
+  fetchMock.mockResolvedValueOnce(completion(row()));
+  const res = await summarize(makeRequest({ summaryTemplate: { id:"DAILY_STANDUP", custom:false } }),
+    {params:Promise.resolve({id:"test-live"})});
+  expect(res.status).toBe(200);
+  expect(state.store.get("live_sessions/test-live").fullSummary).toContain("HÔM QUA ĐÃ LÀM GÌ");
+});
+
+it("preserves multiple verified prose values for one decision and rejects invented figures", async () => {
+  const quote = "đề xuất thứ sáu nhưng nhóm đã chốt phát hành vào thứ hai tuần sau";
+  state.store.get(meetingPath).segments = segments([quote]);
+  const item = {section: 2, source: 0, quote, values: ["Đề xuất phát hành thứ sáu", "Chốt phát hành thứ hai"]};
+  fetchMock.mockResolvedValueOnce(completion(JSON.stringify({items: [item, {...item, values: ["Thứ hai", "Chi 999 triệu"]}]})));
+  const res = await POST(makeRequest(full));
+  const {summary} = await res.json();
+  expect(summary).toContain("Đề xuất phát hành thứ sáu · Chốt phát hành thứ hai");
+  expect(summary).not.toContain("999");
+  expect(summary).toContain("Đã bỏ 1 mục");
 });

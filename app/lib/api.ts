@@ -184,11 +184,10 @@ export const requestSegmentSummary = async (text: string, sessionId: string, pre
 export const requestSummary = async (
   sessionId: string,
   summaryOperationId: string,
-  summaryTemplate?: { id: string; custom: boolean; version?: string },
-  detailed = false,
+  summaryTemplate?: { id: string; custom: boolean; version?: string }
 ): Promise<string> => {
   const data = await postGemini({ mode: "full", sessionId, timeZone: getLocalReportTimeZone(),
-    summaryOperationId, summaryTemplate, summaryMode: detailed ? "detailed" : "quick" }, detailed ? 51 * 60_000 : 65_000);
+    summaryOperationId, summaryTemplate, summaryMode: "detailed" }, 51 * 60_000);
   if (typeof data.summary !== "string" || !data.summary.trim()) throw new Error("AI chưa trả biên bản.");
   return data.summary;
 };

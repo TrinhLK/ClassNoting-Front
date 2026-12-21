@@ -22,7 +22,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: req.headers.get("Authorization") || "", "x-forwarded-for": req.headers.get("x-forwarded-for") || "unknown" },
       body: JSON.stringify({ mode: "full", aiMeeting: { kind: "live", id },
-        sessionId: meetingAiSessionId("summary", id), timeZone: options?.timeZone }),
+        sessionId: meetingAiSessionId("summary", id), summaryTemplate: options?.summaryTemplate, timeZone: options?.timeZone }),
     }));
     const result = await response.json();
     if (!response.ok) return NextResponse.json({ error: result.error || "Không thể tóm tắt.", code: result.code, settingsUrl: result.settingsUrl }, { status: response.status });

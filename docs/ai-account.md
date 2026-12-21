@@ -47,9 +47,9 @@ Chính sách nhà cung cấp: https://ai.google.dev/gemini-api/terms. Chrome Sto
 - `server_admin_audit/<id>` và `server_account_activity/<uid>` do máy chủ ghi. Hoạt động 7 ngày dựa trên mốc truy cập, đăng nhập và sử dụng gần nhất.
 - Khi xóa tài khoản theo quy trình quyền riêng tư, cần dọn dữ liệu phút, đơn MoMo và nhật ký theo quy định lưu trữ đối soát. Dữ liệu lượt AI cũ còn có thể có subcollection receipts cần xử lý riêng.
 
-## Tóm tắt lại cuộc họp đã lưu
+## Tóm tắt lại và Live Insight
 
-- Màn hình chi tiết và trình sửa gửi `summaryMode: "quick"` theo mặc định. Máy chủ đọc transcript và chat hiện tại, chọn trích đoạn theo đề mục và phân bố dọc bản ghi. Các mục không khớp được xếp vào phần trích đoạn khác. Bảng chỉ điền nội dung và tên người nói khi có căn cứ.
-- Qwen nhận tối đa ba đoạn ngắn trong một yêu cầu để đặt tiêu đề. Chỉ dùng Gemini dự phòng khi mất kết nối VPS theo chính sách hiện tại. Hai lượt tóm tắt lại bằng Gemini được tính chung giữa các chế độ.
-- Ngân sách chờ AI kết thúc sau 41 giây tính từ đầu yêu cầu. Nếu AI bận, quá hạn hoặc tiêu đề không đạt kiểm tra, bản nhanh ghi rõ chỉ có trích đoạn. Mục tiêu một phút còn phụ thuộc thời gian đọc, ghi và kết nối mạng. Bản lưu thành công thay biên bản cũ.
-- Bật **Phân tích chi tiết từng phần** để AI xử lý toàn bộ nội dung theo từng phần. Chế độ này có thể mất nhiều phút. Phiên live và API cũ không gửi chế độ vẫn dùng quy trình cũ.
+- Tóm tắt lại dùng toàn bộ transcript đã lưu và chat liên kết của cuộc họp. Chủ phiên live cũng có thể chọn mẫu khi tạo biên bản từ transcript phiên đó. Máy chủ xác minh chủ sở hữu và phiên bản mẫu. Cờ `quick` của trình duyệt cũ không còn hiệu lực.
+- Máy chủ xử lý lần lượt các phần, kiểm tra trích dẫn và ghép theo đề mục. Chỉ lưu sau khi xử lý hết nguồn. Nếu lỗi, biên bản trước được giữ lại. Cần giữ tab mở khi chạy. Giới hạn thời gian và dung lượng vẫn áp dụng.
+- Ghi âm và extension gom lời mới theo nhịp 30 giây, bỏ qua khoảng lặng. Gửi kèm tối đa ba cập nhật gần nhất trong 360 ký tự, ưu tiên bản mới nhất. Mỗi phiên chỉ gửi một lượt tại một thời điểm. Nếu dịch vụ bận, giữ đoạn chờ để thử lại theo thời gian dịch vụ cho phép.
+- Ưu tiên Qwen trên VPS. Chỉ chuyển sang Gemini khi VPS mất kết nối theo chính sách dự phòng. Giữ giới hạn hai lượt tóm tắt lại bằng Gemini cho mỗi cuộc họp.

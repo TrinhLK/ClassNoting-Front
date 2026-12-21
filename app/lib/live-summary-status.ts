@@ -1,4 +1,33 @@
-export const LIVE_SUMMARY_INTERVAL_MS = 45_000;
+export const LIVE_SUMMARY_INTERVAL_MS = 30_000;
+
+// Prefer complete recent updates. A cut in the middle can lose the subject
+// or turn a tentative proposal into a decision.
+export function liveContext(items: string[]) {
+  const context: string[] = [];
+  let remaining = 360;
+  for (const summary of items.slice(-3).reverse()) {
+    const text = summary.trim();
+    if (!text) continue;
+    if (text.length > remaining && context.length) break;
+    const fragment = text.slice(0, remaining);
+    const lastSentence = fragment.lastIndexOf(". ");
+    context.unshift(text.length > remaining && lastSentence > 0 ? fragment.slice(0, lastSentence + 1) : fragment);
+    remaining -= fragment.length + 1;
+    if (remaining <= 0) break;
+  }
+  return context.join("\n");
+}
+
+// Keep the remainder queued even when one ASR paragraph exceeds the window.
+export function liveBatchLength(text: string) {
+  const limit = 1200;
+  if (text.length <= limit) return text.length;
+  const line = text.lastIndexOf("\n", limit);
+  if (line >= limit / 2) return line + 1;
+  const word = text.lastIndexOf(" ", limit);
+  if (word >= limit / 2) return word + 1;
+  return /[\uD800-\uDBFF]/.test(text[limit - 1]) ? limit - 1 : limit;
+}
 
 export type LiveSummaryIssue = {
   message: string;

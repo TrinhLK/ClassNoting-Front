@@ -52,9 +52,8 @@ it("live segments retain ID through listening transitions, rotating on clear and
   const props = { onFinish: vi.fn(), onBack: vi.fn() };
   const first = render(<LiveRecordingState {...props} />);
   const segment = async () => {
-    await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
-    // More than 80 words flushes immediately once the next window opens.
     await act(async () => transcription.onFinal({ speaker: 0, content: "word ".repeat(81) }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
   };
   await segment();
   await segment();
@@ -70,6 +69,7 @@ it("live segments retain ID through listening transitions, rotating on clear and
   await segment();
   const clearedId = vi.mocked(requestSegmentSummary).mock.calls[3][1];
   expect(clearedId).not.toBe(firstId);
+  expect(vi.mocked(requestSegmentSummary).mock.calls[3][2]).toBe("");
   first.unmount();
   render(<LiveRecordingState {...props} />);
   await segment();
@@ -180,10 +180,11 @@ it("shows one summary outage notice and retries the same batch after cooldown", 
   }));
   render(<LiveRecordingState onFinish={vi.fn()} onBack={vi.fn()} />);
   await act(async () => transcription.onFinal({ speaker: 0, content: "bản đầu ".repeat(45) }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
   expect(screen.getByText("EzNoting đang giới hạn số lượt tóm tắt.")).toBeInTheDocument();
   await act(async () => transcription.onFinal({ speaker: 0, content: "bản mới ".repeat(45) }));
   expect(requestSegmentSummary).toHaveBeenCalledTimes(1);
-  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
   expect(requestSegmentSummary).toHaveBeenCalledTimes(2);
   expect(vi.mocked(requestSegmentSummary).mock.calls[1][0]).toBe(vi.mocked(requestSegmentSummary).mock.calls[0][0]);
   expect(screen.queryByText("EzNoting đang giới hạn số lượt tóm tắt.")).not.toBeInTheDocument();
@@ -203,4 +204,21 @@ it("stops automatic retries for a daily limit", async () => {
   expect(requestSegmentSummary).toHaveBeenCalledTimes(1);
   expect(screen.getByText(/Đã hết hạn mức AI trong ngày/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Thử lại tóm tắt" })).toBeDisabled();
+});
+
+it("flushes on time during continuous speech and retains context through a silent update", async () => {
+  vi.mocked(requestSegmentSummary).mockResolvedValueOnce("Đề xuất thứ sáu").mockResolvedValueOnce("");
+  render(<LiveRecordingState onFinish={vi.fn()} onBack={vi.fn()} />);
+  for (let i = 0; i < 6; i++) {
+    await act(async () => transcription.onFinal({ speaker: 0, content: "ý " + i }));
+    expect(requestSegmentSummary).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  }
+  expect(requestSegmentSummary).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(requestSegmentSummary).mock.calls[0][0]).toContain("ý 5");
+  for (const content of ["ừ", "Chốt thứ hai"]) {
+    await act(async () => transcription.onFinal({ speaker: 1, content }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+  }
+  expect(vi.mocked(requestSegmentSummary).mock.calls[2][2]).toBe("Đề xuất thứ sáu");
 });

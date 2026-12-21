@@ -8,7 +8,7 @@ export type MeetingTab = "transcript" | "summary" | "chat" | "participants";
 
 export function useMeetingDetail(
   initialMeeting: Meeting,
-  onSummarize?: (m: Meeting, template?: MeetingTemplate, detailed?: boolean) => void,
+  onSummarize?: (m: Meeting, template?: MeetingTemplate) => void,
   onBack?: () => void,
   toast?: { success: (m: string) => void; info: (m: string) => void; error: (m: string) => void },
 ) {
@@ -40,10 +40,10 @@ export function useMeetingDetail(
     }
   }, [meeting, toast]);
 
-  const handleSummarizeRequest = useCallback(async (template: MeetingTemplate, detailed?: boolean) => {
+  const handleSummarizeRequest = useCallback(async (template: MeetingTemplate) => {
     if (!onSummarize) return;
     setShowTemplateModal(false);
-    onSummarize(meeting, template, detailed);
+    onSummarize(meeting, template);
     toast?.info(`Đang tóm tắt theo mẫu: ${template.name}...`);
     onBack?.();
   }, [meeting, onSummarize, toast, onBack]);
