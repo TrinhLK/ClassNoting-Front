@@ -19,7 +19,7 @@ export function useSummarize(onRefresh?: () => void) {
   const { user } = useAuth();
   const { toast } = useGlobalUI();
 
-  return useCallback(async (meeting: Meeting, template?: MeetingTemplate) => {
+  return useCallback(async (meeting: Meeting, template?: MeetingTemplate, detailed?: boolean) => {
     if (!user || meeting.userId !== user.uid) {
       toast.error("Vui lòng đăng nhập đúng tài khoản sở hữu cuộc họp.");
       return;
@@ -62,7 +62,11 @@ export function useSummarize(onRefresh?: () => void) {
         else await sync();
         syncingDraft = false;
       }
-      await requestSummary(meetingAiSessionId("summary", meeting.id), crypto.randomUUID(), selection);
+      const summary = await requestSummary(meetingAiSessionId("summary", meeting.id), crypto.randomUUID(), selection, ...(detailed ? [true] : []));
+      if (summary?.includes("**Bản nhanh chỉ gồm trích đoạn")) {
+        toast.info("Đã lưu bản nhanh theo mẫu. Bản này chỉ gồm trích đoạn từ cuộc họp.");
+        return;
+      }
       toast.success("Đã tóm tắt xong cuộc họp!");
     } catch (error) {
       const failure = error as { code?: string; message?: string; name?: string; noticeSaved?: boolean };

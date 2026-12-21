@@ -46,3 +46,10 @@ Chính sách nhà cung cấp: https://ai.google.dev/gemini-api/terms. Chrome Sto
 - Danh sách quản trị tải tối đa 25 tài khoản mỗi trang. Tìm theo tên và bộ lọc trạng thái áp dụng cho trang hiện tại. Tra cứu email đầy đủ hoặc mã EZN chính xác trên toàn hệ thống.
 - `server_admin_audit/<id>` và `server_account_activity/<uid>` do máy chủ ghi. Hoạt động 7 ngày dựa trên mốc truy cập, đăng nhập và sử dụng gần nhất.
 - Khi xóa tài khoản theo quy trình quyền riêng tư, cần dọn dữ liệu phút, đơn MoMo và nhật ký theo quy định lưu trữ đối soát. Dữ liệu lượt AI cũ còn có thể có subcollection receipts cần xử lý riêng.
+
+## Tóm tắt lại cuộc họp đã lưu
+
+- Màn hình chi tiết và trình sửa gửi `summaryMode: "quick"` theo mặc định. Máy chủ đọc transcript và chat hiện tại, chọn trích đoạn theo đề mục và phân bố dọc bản ghi. Các mục không khớp được xếp vào phần trích đoạn khác. Bảng chỉ điền nội dung và tên người nói khi có căn cứ.
+- Qwen nhận tối đa ba đoạn ngắn trong một yêu cầu để đặt tiêu đề. Chỉ dùng Gemini dự phòng khi mất kết nối VPS theo chính sách hiện tại. Hai lượt tóm tắt lại bằng Gemini được tính chung giữa các chế độ.
+- Ngân sách chờ AI kết thúc sau 41 giây tính từ đầu yêu cầu. Nếu AI bận, quá hạn hoặc tiêu đề không đạt kiểm tra, bản nhanh ghi rõ chỉ có trích đoạn. Mục tiêu một phút còn phụ thuộc thời gian đọc, ghi và kết nối mạng. Bản lưu thành công thay biên bản cũ.
+- Bật **Phân tích chi tiết từng phần** để AI xử lý toàn bộ nội dung theo từng phần. Chế độ này có thể mất nhiều phút. Phiên live và API cũ không gửi chế độ vẫn dùng quy trình cũ.

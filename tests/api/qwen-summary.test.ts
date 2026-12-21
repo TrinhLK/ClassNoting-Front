@@ -362,3 +362,85 @@ it("counts Gemini once for a multipart re-summary and leaves the initial summary
   expect(allowance()).toHaveLength(1);
   expect(allowance()[0][1]).toMatchObject({ used: 1 });
 });
+
+const quick = { ...full, summaryMode: "quick" };
+it("reads long paged sources and chat once per template with just one small inference", async () => {
+  const m = state.store.get(meetingPath);
+  Object.assign(m, { contentPaged: true, contentGeneration: "g", segments: [], summaryNeedsReview: true });
+  for (let i = 0; i < 120; i++) {
+    state.store.set(meetingPath + "/content/g_" + i, { generation: "g", index: i,
+      segments: Array.from({ length: 50 }, (_, j) => ({ speakerId: "s", start: i * 50 + j,
+        text: i === 61 && j === 0 ? "Nhóm đã chốt phương án 35." : "Đang trao đổi về kế hoạch thử nghiệm số " + (i * 50 + j) })) });
+  }
+  state.store.set(meetingPath + "/content/g_chat", { generation: "g", index: 120,
+    chatMessages: [{ sender: "Minh", text: "Minh sẽ gửi báo cáo trước thứ năm.", timestamp: m.createdAt + 6100000 }] });
+  fetchMock.mockImplementation(async (_, options) => {
+    const lines = JSON.parse(JSON.parse(options.body).messages[1].content);
+    expect(lines.length).toBeLessThanOrEqual(4);
+    return completion(JSON.stringify({ lines }));
+  });
+  for (const id of ["GENERAL", "DAILY_STANDUP", "BRAINSTORMING", "BOARD_MEETING"]) {
+    const response = await POST(makeRequest({ ...quick, summaryTemplate: { id, custom: false } }));
+    expect(response.status).toBe(200);
+    const { summary } = await response.json();
+    if (id === "GENERAL") {
+      expect(summary).toContain("phương án 35");
+      expect(summary).toContain("Minh sẽ gửi");
+    }
+    expect(state.store.get(meetingPath)).toMatchObject({ summary, summaryNeedsReview: false });
+  }
+  expect(calls()).toEqual(Array(4).fill(qwenUrl));
+});
+
+it.each([429,504,524])("keeps timestamped extracts without Gemini or retries for quick mode on %i", async status => {
+  fetchMock.mockResolvedValueOnce(new Response("", { status }));
+  const response = await POST(makeRequest(quick));
+  expect(response.status).toBe(200);
+  const { summary } = await response.json();
+  expect(summary).toContain("chỉ gồm trích đoạn");
+  expect(summary).toContain("[01:06] Lan — " + source);
+  expect(calls()).toEqual([qwenUrl]);
+});
+
+it("uses compact Gemini only on an outage and discards invented text", async () => {
+  fetchMock.mockResolvedValueOnce(new Response("", { status: 502 })).mockResolvedValueOnce(completion('{"lines":["Duyệt chi 999 triệu"]}'));
+  const response = await POST(makeRequest(quick));
+  expect((await response.json()).summary).not.toContain("999");
+  expect(calls()).toEqual([qwenUrl, geminiUrl]);
+  expect(requestBody(1).max_tokens).toBe(180);
+});
+
+it("rejects a stale quick report if the source changes during inference", async () => {
+  fetchMock.mockImplementationOnce(async () => {
+    state.store.get(meetingPath).segments = segments(["Bản mới"]);
+    return completion('{"lines":[]}');
+  });
+  expect((await POST(makeRequest(quick))).status).toBe(409);
+  expect(state.store.get(meetingPath).summary).toBe("Biên bản đã lưu");
+});
+
+it("renders a custom table from verified sources and keeps negated decisions outside resolutions", async () => {
+  const { summaryTemplateVersion } = await import("@/app/lib/summary-template-spec");
+  const custom = { structure: "# Phiên họp\n## Quyết định\n## Nội dung\n| Người nói | Nội dung |\n| --- | --- |" };
+  state.store.set("users/owner/templates/custom", custom);
+  state.store.get(meetingPath).segments = segments(["Nhóm chưa thống nhất phương án A | B."]);
+  fetchMock.mockResolvedValueOnce(completion('{"lines":["thống nhất phương án A"]}'));
+  const res = await POST(makeRequest({ ...quick, summaryTemplate: { id: "custom", custom: true, version: await summaryTemplateVersion(custom) } }));
+  const { summary } = await res.json();
+  expect(summary).toContain("## Quyết định\n\nChưa tìm thấy");
+  expect(summary).toContain("| [01:06] Lan | Nhóm chưa thống nhất phương án A \\| B. |");
+});
+
+it("returns a quick report on the server AI deadline, without a second model request", async () => {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const deadline = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms <= 41_000 ? deadline.signal : timeout(ms));
+  fetchMock.mockImplementationOnce(async () => {
+    deadline.abort(new DOMException("Timeout", "TimeoutError"));
+    throw deadline.signal.reason;
+  });
+  const res = await POST(makeRequest(quick));
+  expect(res.status).toBe(200);
+  expect((await res.json()).summary).toContain("chỉ gồm trích đoạn");
+  expect(calls()).toEqual([qwenUrl]);
+});

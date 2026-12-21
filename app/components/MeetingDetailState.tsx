@@ -53,7 +53,7 @@ export default function MeetingDetailState({
   audioSrc: string,
   onBack: () => void,
   onEdit: () => void,
-  onSummarize?: (meeting: Meeting, template?: MeetingTemplate) => void,
+  onSummarize?: (meeting: Meeting, template?: MeetingTemplate, detailed?: boolean) => void,
   sharedAttendance?: ParticipantSummary[];
   sharedPlayback?: SharedPlaybackControls;
   loadFullMeeting?: (meeting: Meeting) => Promise<Meeting>;
@@ -507,8 +507,8 @@ export default function MeetingDetailState({
       {showTemplateModal && canUsePremium && <TemplateManagerModal
         isOpen={showTemplateModal && canUsePremium}
         onClose={() => setShowTemplateModal(false)}
-        onSelectTemplate={(template: MeetingTemplate) => {
-          handleSummarizeRequest(template);
+        onSelectTemplate={(template, detailed) => {
+          handleSummarizeRequest(template, detailed);
           setShowTemplateModal(false);
         }}
         actionText="Sử dụng mẫu này"

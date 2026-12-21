@@ -8,7 +8,7 @@ export type MeetingTab = "transcript" | "summary" | "chat" | "participants";
 
 export function useMeetingDetail(
   initialMeeting: Meeting,
-  onSummarize?: (m: Meeting, template?: MeetingTemplate) => void,
+  onSummarize?: (m: Meeting, template?: MeetingTemplate, detailed?: boolean) => void,
   onBack?: () => void,
   toast?: { success: (m: string) => void; info: (m: string) => void; error: (m: string) => void },
 ) {
@@ -16,8 +16,8 @@ export function useMeetingDetail(
   useEffect(() => {
     setMeeting(current => ({ ...current, status: initialMeeting.status,
       summaryProgress: initialMeeting.summaryProgress, summary: initialMeeting.summary,
-      errorMessage: initialMeeting.errorMessage }));
-  }, [initialMeeting.status, initialMeeting.summaryProgress, initialMeeting.summary, initialMeeting.errorMessage]);
+      summaryNeedsReview: initialMeeting.summaryNeedsReview, errorMessage: initialMeeting.errorMessage }));
+  }, [initialMeeting.status, initialMeeting.summaryProgress, initialMeeting.summary, initialMeeting.summaryNeedsReview, initialMeeting.errorMessage]);
   const { participants, attendanceObservations, chatMessages, chatStats } = initialMeeting;
   useEffect(() => {
     setMeeting(current => ({ ...current, participants, attendanceObservations, chatMessages, chatStats }));
@@ -40,10 +40,10 @@ export function useMeetingDetail(
     }
   }, [meeting, toast]);
 
-  const handleSummarizeRequest = useCallback(async (template: MeetingTemplate) => {
+  const handleSummarizeRequest = useCallback(async (template: MeetingTemplate, detailed?: boolean) => {
     if (!onSummarize) return;
     setShowTemplateModal(false);
-    onSummarize(meeting, template);
+    onSummarize(meeting, template, detailed);
     toast?.info(`Đang tóm tắt theo mẫu: ${template.name}...`);
     onBack?.();
   }, [meeting, onSummarize, toast, onBack]);
