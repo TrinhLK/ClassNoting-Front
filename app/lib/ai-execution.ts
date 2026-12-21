@@ -3,7 +3,8 @@ import { getAdminDb } from "./firebase-admin";
 import { AiAccountError } from "./ai-account";
 
 const MEETING_DAILY_UNITS = 2_000_000;
-export const SUMMARY_JOB_MS = 20 * 60_000;
+const GEMINI_RESUMMARY_LIMIT = 2;
+export const SUMMARY_JOB_MS = 50 * 60_000;
 const digest = (input: string) => createHash("sha256").update(input).digest("hex");
 function limit(value: string | undefined, fallback: number) {
   const number = Number(value);
@@ -11,7 +12,7 @@ function limit(value: string | undefined, fallback: number) {
 }
 
 export async function reserveModelCall(uid: string, personal: boolean, bytes: number, outputTokens: number,
-  room?: string, provider: "gemini" | "qwen" = "gemini") {
+  room?: string, provider: "gemini" | "qwen" = "gemini", resummaryScope?: string) {
   if (provider === "gemini" && !personal && process.env.GEMINI_SYSTEM_DISABLED === "1") {
     throw new AiAccountError("AI_SYSTEM_PAUSED", "AI dùng chung đang tạm dừng. Anh có thể dùng key Gemini riêng.", 503);
   }
@@ -22,6 +23,8 @@ export async function reserveModelCall(uid: string, personal: boolean, bytes: nu
   const day = Math.floor(now / 86_400_000);
   const db = getAdminDb();
   const counters = db.collection("server_ai_execution");
+  const resummaryRef = provider === "gemini" && resummaryScope
+    ? counters.doc(`gemini-resummary-${digest(JSON.stringify([uid, resummaryScope]))}`) : undefined;
   const prefix = provider === "qwen" ? "qwen-" : "";
   const dailyAccount = limit(process.env.GEMINI_ACCOUNT_DAILY_UNITS, 1_500_000);
   const entries = [
@@ -31,7 +34,14 @@ export async function reserveModelCall(uid: string, personal: boolean, bytes: nu
     ...(room ? [{ ref: counters.doc(`${prefix}room-${digest(JSON.stringify([uid, room]))}`), perMinute: 5, daily: MEETING_DAILY_UNITS }] : []),
   ];
   await db.runTransaction(async tx => {
-    const snapshots = await Promise.all(entries.map(entry => tx.get(entry.ref)));
+    const [resummary, ...snapshots] = await Promise.all([
+      resummaryRef ? tx.get(resummaryRef) : undefined,
+      ...entries.map(entry => tx.get(entry.ref)),
+    ]);
+    const usedResummaries = Number(resummary?.data()?.used) || 0;
+    if (resummaryRef && usedResummaries >= GEMINI_RESUMMARY_LIMIT) {
+      throw new AiAccountError("AI_GEMINI_RESUMMARY_LIMIT", "Cuộc họp đã dùng đủ 2 lượt tóm tắt lại bằng Gemini.", 429);
+    }
     const updates = entries.map((entry, index) => {
       const data = snapshots[index].data();
       const calls = data?.minute === minute ? Number(data.calls) || 0 : 0;
@@ -45,6 +55,7 @@ export async function reserveModelCall(uid: string, personal: boolean, bytes: nu
       return { minute, day, calls: calls + 1, units: used + units };
     });
     entries.forEach((entry, index) => tx.set(entry.ref, updates[index]));
+    if (resummaryRef) tx.set(resummaryRef, { used: usedResummaries + 1, updatedAt: now });
   });
 }
 

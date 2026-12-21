@@ -84,7 +84,8 @@ function tokenUsage(usage: any) {
 }
 
 async function generate(task: ModelTask, mode: keyof typeof MODELS, requestId: string,
-  access: Awaited<ReturnType<typeof authorizeAiUsage>>, uid: string, room: string | undefined, signal: AbortSignal) {
+  access: Awaited<ReturnType<typeof authorizeAiUsage>>, uid: string, room: string | undefined, signal: AbortSignal,
+  resummaryScope?: string, onResummaryReserved?: () => void) {
   if (!access.apiKey) throw new AiAccountError("AI_CONFIG", "Gemini dự phòng chưa được cấu hình.", 503);
   const diagnostic = { requestId, mode };
   const maxTokens = mode === "segment" ? 1000 : mode === "full" ? 10000 : mode === "docx_fill" ? 8192 : mode === "speaker_names" ? 4096 : 6000;
@@ -100,7 +101,8 @@ async function generate(task: ModelTask, mode: keyof typeof MODELS, requestId: s
   logDiagnostic("pipeline_start", diagnostic, { requestedModel: models[0], models });
   for (const [index, model] of models.entries()) {
     signal.throwIfAborted();
-    await reserveModelCall(uid, access.personal, bytes, maxTokens, room);
+    await reserveModelCall(uid, access.personal, bytes, maxTokens, room, "gemini", resummaryScope);
+    if (resummaryScope) onResummaryReserved?.();
     signal.throwIfAborted();
     const startedAt = performance.now();
     logDiagnostic("attempt_start", diagnostic, { requestedModel: model, attempt: index + 1 });
@@ -201,7 +203,10 @@ export async function POST(req: Request) {
     const signal = AbortSignal.any([req.signal, AbortSignal.timeout(mode === "full" ? SUMMARY_JOB_MS : 90000)]);
     const room = scope && !Array.isArray(scope) && isValidAiSessionId(scope.id) ? scope.id : undefined;
     const quotaRoom = room && mode === "segment" ? `live-insights:${room}` : room;
-    const execute = (task: ModelTask) => generate(task, mode as keyof typeof MODELS, requestId, access!, auth.uid, quotaRoom, signal);
+    let geminiResummaryReserved = false;
+    const execute = (task: ModelTask) => generate(task, mode as keyof typeof MODELS, requestId, access!, auth.uid, quotaRoom, signal,
+      mode === "full" && task.resummary && room && !geminiResummaryReserved ? `${scope.kind}:${room}` : undefined,
+      () => { geminiResummaryReserved = true; });
     let qwenAdmitted = false;
     const preferred = useQwen ? qwenSummary(mode, requestId, signal, async (bytes, tokens) => {
       if (qwenAdmitted) return;

@@ -76,6 +76,7 @@ const guidance: Record<string, Guidance> = {
   SUMMARY_DRAFT_SYNC_FAILED: { text: "Mở lại bản nháp trên đúng thiết bị đã ghi âm. Kiểm tra bản ghi phát được và thử đồng bộ lại khi mạng ổn định." },
   AI_USAGE_LIMIT: { text: "Chờ ít nhất một phút trước khi thử lại. Nếu có yêu cầu khác đang xử lý, đợi kết quả trước khi gửi thêm." },
   AI_DAILY_LIMIT: { text: "Đợi hạn mức ngày được làm mới hoặc dùng API key Gemini riêng nếu tài khoản hỗ trợ.", link: geminiSettings },
+  AI_GEMINI_RESUMMARY_LIMIT: { text: "Cuộc họp đã dùng hết lượt tóm tắt lại bằng Gemini. Anh vẫn có thể tóm tắt lại khi VPS Qwen4 hoạt động." },
   AI_PROVIDER_LIMIT: retryLater,
   AI_UNAVAILABLE: retryLater,
   SUMMARY_START_FAILED: retryLater,

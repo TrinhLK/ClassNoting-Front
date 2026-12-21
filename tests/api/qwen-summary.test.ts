@@ -130,7 +130,7 @@ it("keeps other Gemini features on their existing provider", async () => {
 
 it("summarizes paged transcript and chat, preserving timestamps across Qwen chunks and saving one validated report", async () => {
   const chat = "Minh xác nhận sẽ gửi báo cáo kiểm thử cho cả nhóm.";
-  const rows = segments([source + " Kiểm tra tích hợp.".repeat(200), "Lan xác nhận phát hành sau khi nghiệm thu." + " Kiểm tra tích hợp.".repeat(200)]);
+  const rows = segments([source + " Kiểm tra tích hợp.".repeat(57), "Lan xác nhận phát hành sau khi nghiệm thu." + " Kiểm tra tích hợp.".repeat(57)]);
   const initial = state.store.get(meetingPath);
   state.store.set(meetingPath, { ...initial, contentPaged: true, contentGeneration: "g1", segments: [] });
   state.store.set(meetingPath + "/content/g1_0", { index: 0, generation: "g1", segments: rows });
@@ -326,4 +326,39 @@ it("splits an inference timeout into smaller Qwen requests without sending trans
   expect(response.status).toBe(200);
   expect((await response.json()).summary).toContain("[02:16]");
   expect(calls()).toEqual([qwenUrl, qwenUrl, qwenUrl]);
+});
+
+it("allows two Gemini re-summaries for an old meeting and leaves Qwen available", async () => {
+  vi.stubEnv("QWEN_SUMMARIES_ENABLED", "false");
+  fetchMock.mockImplementation(async () => completion(row()));
+  for (const index of [1, 2]) {
+    state.store.get(meetingPath).segments = segments([source, `Thay đổi lần ${index}.`]);
+    expect((await POST(makeRequest({ ...full, summaryOperationId: `retry-${index}` }))).status).toBe(200);
+  }
+  state.store.get(meetingPath).segments = segments([source, "Thay đổi lần ba."]);
+  const blocked = await POST(makeRequest({ ...full, summaryOperationId: "retry-3" }));
+  expect(blocked.status).toBe(429);
+  expect(await blocked.json()).toMatchObject({ code: "AI_GEMINI_RESUMMARY_LIMIT" });
+  expect(calls()).toEqual([geminiUrl, geminiUrl]);
+
+  vi.stubEnv("QWEN_SUMMARIES_ENABLED", "true");
+  expect((await POST(makeRequest({ ...full, summaryOperationId: "retry-qwen" }))).status).toBe(200);
+  expect(calls()).toEqual([geminiUrl, geminiUrl, qwenUrl]);
+});
+
+it("counts Gemini once for a multipart re-summary and leaves the initial summary free of this limit", async () => {
+  vi.stubEnv("QWEN_SUMMARIES_ENABLED", "false");
+  const initial = state.store.get(meetingPath);
+  const filler = " Kiểm tra tích hợp.".repeat(180);
+  state.store.set(meetingPath, { ...initial, summary: "", segments: segments(Array.from({ length: 20 }, () => source + filler)) });
+  fetchMock.mockImplementation(async () => completion(row()));
+  expect((await POST(makeRequest(full))).status).toBe(200);
+  expect(calls().length).toBeGreaterThan(1);
+  const allowance = () => [...state.store.entries()].filter(([key]) => key.startsWith("server_ai_execution/gemini-resummary-"));
+  expect(allowance()).toEqual([]);
+
+  state.store.get(meetingPath).segments[0].text += " Đã cập nhật.";
+  expect((await POST(makeRequest({ ...full, summaryOperationId: "second-summary" }))).status).toBe(200);
+  expect(allowance()).toHaveLength(1);
+  expect(allowance()[0][1]).toMatchObject({ used: 1 });
 });

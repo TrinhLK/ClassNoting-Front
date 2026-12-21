@@ -110,11 +110,13 @@ it("does not dispatch when the shared budget is exhausted or the switch is off",
   expect(provider).not.toHaveBeenCalled();
 });
 
-it("keeps reservations after uncertain provider failures and applies the meeting limit across operation IDs", async () => {
+it("keeps both Gemini re-summary reservations after uncertain provider failures across operation IDs", async () => {
   provider.mockRejectedValue(new Error("provider disconnected"));
-  for (let i = 0; i < 5; i++) expect((await full({ summaryOperationId: `job-${i}` })).status).toBe(503);
-  expect((await full({ summaryOperationId: "job-6" })).status).toBe(429);
-  expect(provider).toHaveBeenCalledTimes(5);
+  for (let i = 0; i < 2; i++) expect((await full({ summaryOperationId: `job-${i}` })).status).toBe(503);
+  const blocked = await full({ summaryOperationId: "job-3" });
+  expect(blocked.status).toBe(429);
+  expect(await blocked.json()).toMatchObject({ code: "AI_GEMINI_RESUMMARY_LIMIT" });
+  expect(provider).toHaveBeenCalledTimes(2);
 });
 
 it("does not replace a report if the source changes while Gemini runs", async () => {
