@@ -4,7 +4,7 @@ import { memoryFirestore } from "@/tests/helpers/admin-firestore";
 import { POST as gemini } from "@/app/api/gemini/route";
 import { POST as report } from "@/app/api/meetings/[id]/report/route";
 import { PATCH as review } from "@/app/api/admin/meeting-reports/route";
-import { POST as notice } from "@/app/api/notifications/route";
+import { PATCH as markNotice, POST as notice } from "@/app/api/notifications/route";
 import { AiAccountError } from "@/app/lib/ai-account";
 
 const state = vi.hoisted(() => ({
@@ -62,4 +62,27 @@ describe("meeting failure history and reports", () => {
     expect((await report(request({ reportId: crypto.randomUUID(), draftTitle: "My draft", description: "Lỗi" }), meeting)).status).toBe(404);
     expect(state.store.size).toBe(1);
   });
+});
+
+
+it("marks selected notices only under the authenticated account and stores an account-wide cutoff", async () => {
+  const first = crypto.randomUUID();
+  const second = crypto.randomUUID();
+  const timestamp = Date.now() - 1000;
+  const keys = [`server_meeting_notices/owner/items/${first}`, `server_meeting_notices/owner/items/${second}`,
+    `server_meeting_notices/other/items/${second}`];
+  for (const key of keys) state.store.set(key, { createdAt: timestamp });
+  const selected = await markNotice(request({ ids: [first, first] }, "PATCH"));
+  expect(selected.status).toBe(200);
+  expect(state.store.get(keys[0])).toMatchObject({ readAt: expect.any(Number) });
+  expect(state.store.get(keys[1])).toEqual({ createdAt: timestamp });
+  const everything = await markNotice(request({ all: true }, "PATCH"));
+  expect(everything.status).toBe(200);
+  const { readThrough } = await everything.json();
+  expect(readThrough).toBeGreaterThan(timestamp);
+  expect(state.store.get("server_meeting_notices/owner")).toMatchObject({ readThrough });
+  expect(state.store.get(keys[1])).toEqual({ createdAt: timestamp });
+  expect(state.store.get(keys[2])).toEqual({ createdAt: timestamp });
+  expect(state.store.has("server_meeting_notices/other")).toBe(false);
+  expect((await markNotice(request({ all: true, ids: [first] }, "PATCH"))).status).toBe(400);
 });

@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { verifyExtensionAuth } from "@/app/lib/extension-auth";
 import { isValidAiSessionId } from "@/app/lib/ai-session";
-import { clientSummaryErrors, issueIdPattern } from "@/app/lib/meeting-issues";
-import { listMeetingNotices, MeetingIssueError, readIssueBody, saveMeetingNotice } from "@/app/lib/meeting-issues-server";
+import { clientSummaryErrors, issueIdPattern, maxNoticeReadBatch } from "@/app/lib/meeting-issues";
+import { listMeetingNotices, MeetingIssueError, readAllMeetingNotices, readMeetingNotices, readIssueBody, saveMeetingNotice } from "@/app/lib/meeting-issues-server";
 import { checkRateLimit } from "@/app/lib/rate-limit";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -36,6 +36,25 @@ export async function POST(req: Request) {
     const notice = await saveMeetingNotice(auth.uid, { id: input.id, meetingId: input.meetingId, action: "full", code, message: clientSummaryErrors[code] });
     if (!notice) throw new MeetingIssueError("Đã đạt giới hạn lưu thông báo.", 429);
     return NextResponse.json(notice, { status: 201, headers });
+  } catch (error) {
+    return replyError(error);
+  }
+}
+
+export async function PATCH(req: Request) {
+  const auth = await verifyExtensionAuth(req);
+  if (auth instanceof NextResponse) return auth;
+  try {
+    if (!checkRateLimit(`meeting-notice-read:${auth.uid}`, 60, 60_000).allowed) throw new MeetingIssueError("Vui lòng đợi trước khi đánh dấu tiếp.", 429);
+    const { all, ids } = await readIssueBody(req);
+    if (all === true && ids === undefined) {
+      return NextResponse.json(await readAllMeetingNotices(auth.uid), { headers });
+    }
+    if (all !== undefined || !Array.isArray(ids) || !ids.length || ids.length > maxNoticeReadBatch
+      || ids.some(id => typeof id !== "string" || !issueIdPattern.test(id))) {
+      throw new MeetingIssueError("Danh sách thông báo không hợp lệ.", 400);
+    }
+    return NextResponse.json(await readMeetingNotices(auth.uid, [...new Set<string>(ids)]), { headers });
   } catch (error) {
     return replyError(error);
   }

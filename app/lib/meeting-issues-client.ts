@@ -21,6 +21,15 @@ export function localMeetingNotices(uid: string): MeetingNotice[] {
   } catch { return []; }
 }
 
+export function readLocalMeetingNotices(uid: string, ids: ReadonlySet<string>, readAt: number) {
+  const items = localMeetingNotices(uid).map(notice => ids.has(notice.id) && !notice.readAt ? { ...notice, readAt } : notice);
+  if (items.length) {
+    try { localStorage.setItem(storageKey(uid), JSON.stringify(items)); }
+    catch { /* The current view can still show the update. */ }
+  }
+  return items;
+}
+
 export async function saveClientSummaryFailure(user: User, meeting: { id: string; title: string }, code: keyof typeof clientSummaryErrors) {
   const id = crypto.randomUUID();
   try {

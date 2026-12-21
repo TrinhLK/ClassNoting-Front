@@ -1,6 +1,6 @@
 import React from "react";
-import { expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { User } from "firebase/auth";
 import MeetingNotifications from "@/app/components/MeetingNotifications";
 import ReportIssue from "@/app/components/Meeting/ReportIssue";
@@ -15,17 +15,51 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mock.replace }),
 }));
 vi.mock("@/app/lib/meeting-issues-client", () => ({
-  issueRequest: mock.request, localMeetingNotices: () => [], noticesChanged: "meeting-notices-changed",
+  issueRequest: mock.request, localMeetingNotices: () => [], readLocalMeetingNotices: () => [], noticesChanged: "meeting-notices-changed",
 }));
 
-it("shows the saved failure and offers a report link with its reference", async () => {
-  mock.request.mockResolvedValueOnce({ items: [{ id, meetingId: "test-meeting", meetingTitle: "CLC1", action: "full",
-    message: "Nguồn họp vừa thay đổi.", code: "AI_SOURCE_CHANGED", createdAt: 1797811200000 }], nextCursor: null });
+const secondId = "e7110d4d-3b73-4b03-aa76-65805a4fa310";
+const thirdId = "a7277f75-e5fc-49f2-bd2a-937bd9d801ec";
+const notices = [
+  { id, meetingTitle: "CLC1" }, { id: secondId, meetingTitle: "CLC2" }, { id: thirdId, meetingTitle: "CLC3" },
+].map(item => ({ ...item, meetingId: "test-meeting", action: "full", message: "Nguồn họp vừa thay đổi.",
+  code: "AI_SOURCE_CHANGED", createdAt: 1797811200000 }));
+
+beforeEach(() => mock.request.mockReset());
+
+it("opens the bell list and shows guidance and reporting only for the opened notification", async () => {
+  mock.request.mockResolvedValueOnce({ items: notices, nextCursor: null, readThrough: 0 });
   render(<MeetingNotifications user={user} />);
   fireEvent.click(screen.getByRole("button", { name: "Thông báo" }));
-  expect(await screen.findByText("Tóm tắt cuộc họp · CLC1")).toBeInTheDocument();
+  const first = await screen.findByRole("button", { name: /Tóm tắt cuộc họp · CLC1.*Chưa đọc/ });
+  expect(screen.queryByText("Nguồn họp vừa thay đổi.")).toBeNull();
+  expect(screen.queryByRole("link", { name: "Báo lỗi" })).toBeNull();
+  fireEvent.click(first);
   expect(screen.getByText("Nguồn họp vừa thay đổi.")).toBeInTheDocument();
+  expect(screen.getByText("Gợi ý xử lý")).toBeInTheDocument();
+  expect(screen.getByText(/Chờ mọi thao tác sửa transcript/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Báo lỗi" })).toHaveAttribute("href", `/meeting/test-meeting?reportError=${id}`);
+  fireEvent.click(screen.getByRole("button", { name: "Quay lại danh sách thông báo" }));
+  expect(screen.queryByText("Gợi ý xử lý")).toBeNull();
+});
+
+it("marks one, several, and all notifications, including history outside the loaded page", async () => {
+  const readAt = 1797811200001;
+  mock.request.mockResolvedValueOnce({ items: notices, nextCursor: thirdId, readThrough: 0 })
+    .mockResolvedValueOnce({ readAt }).mockResolvedValueOnce({ readAt }).mockResolvedValueOnce({ readThrough: readAt });
+  render(<MeetingNotifications user={user} />);
+  fireEvent.click(screen.getByRole("button", { name: "Thông báo" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Đánh dấu đã đọc Tóm tắt cuộc họp · CLC1" }));
+  expect(await screen.findByText(/ · Đã đọc/)).toBeInTheDocument();
+  expect(screen.getAllByText(/ · Chưa đọc/)).toHaveLength(2);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Chọn thông báo Tóm tắt cuộc họp · CLC2" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Chọn thông báo Tóm tắt cuộc họp · CLC3" }));
+  fireEvent.click(screen.getByRole("button", { name: "Đánh dấu đã đọc (2)" }));
+  await screen.findByRole("button", { name: /Tóm tắt cuộc họp · CLC3.*Đã đọc/ });
+  fireEvent.click(screen.getByRole("button", { name: "Đánh dấu tất cả đã đọc" }));
+  const updates = mock.request.mock.calls.filter(([, , init]) => init?.method === "PATCH");
+  expect(updates.map(([, , init]) => JSON.parse(init.body))).toEqual([{ ids: [id] }, { ids: [secondId, thirdId] }, { all: true }]);
+  expect(within(screen.getByRole("region", { name: "Thông báo" })).queryAllByText(/ · Chưa đọc/)).toHaveLength(0);
 });
 
 it("submits the user's description and associated failure from the meeting", async () => {
