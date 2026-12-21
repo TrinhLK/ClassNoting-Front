@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { createElement, StrictMode } from "react";
 import useLocalTranscription from "@/app/hooks/useLocalTranscription";
+import { fetchAsrTicket } from "@/app/lib/asr-ticket-client";
+
+vi.mock("@/app/lib/asr-ticket-client", () => ({ fetchAsrTicket: vi.fn() }));
 
 // ---------------------------------------------------------------------------
 // Mock WebSocket — mô phỏng đúng ngữ nghĩa browser (close event async)
@@ -98,6 +101,7 @@ describe("useLocalTranscription — WebSocket reconnect", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     MockWebSocket.instances = [];
+    vi.mocked(fetchAsrTicket).mockReset().mockResolvedValue("v1.test.ticket");
     setGlobal("WebSocket", MockWebSocket);
     setGlobal("AudioContext", MockAudioContext);
   });
@@ -200,7 +204,7 @@ describe("useLocalTranscription — WebSocket reconnect", () => {
     expect(onPermanentError).toHaveBeenCalledTimes(1);
     expect(onPermanentError).toHaveBeenCalledWith(1006);
 
-    act(() => result.current.retryConnection());
+    await act(async () => result.current.retryConnection());
     expect(MockWebSocket.instances.length).toBe(7);
     act(() => lastInstance().simulateOpen());
     expect(result.current.isListening).toBe(true);
@@ -337,5 +341,36 @@ describe("useLocalTranscription — WebSocket reconnect", () => {
 
     expect(MockWebSocket.instances.length).toBe(1);
     expect(lastInstance().readyState).toBe(MockWebSocket.CLOSED);
+  });
+
+  it("gắn vé ASR mới vào URL ở mỗi lần kết nối, kể cả khi retry", async () => {
+    vi.mocked(fetchAsrTicket).mockResolvedValueOnce("v1.first.sig").mockResolvedValueOnce("v1.second.sig");
+    const { result } = renderHook(() => useLocalTranscription());
+    await act(async () => result.current.startListening(fakeStream));
+    expect(new URL(lastInstance().url).searchParams.get("ticket")).toBe("v1.first.sig");
+
+    act(() => lastInstance().simulateServerClose(1006));
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(MockWebSocket.instances.length).toBe(2);
+    expect(new URL(lastInstance().url).searchParams.get("ticket")).toBe("v1.second.sig");
+    expect(fetchAsrTicket).toHaveBeenCalledTimes(2);
+  });
+
+  it("không có vé (chưa đăng nhập / API lỗi) vẫn kết nối, không kèm tham số ticket", async () => {
+    vi.mocked(fetchAsrTicket).mockResolvedValue(null);
+    const { result } = renderHook(() => useLocalTranscription());
+    await act(async () => result.current.startListening(fakeStream));
+    expect(MockWebSocket.instances.length).toBe(1);
+    expect(new URL(lastInstance().url).searchParams.has("ticket")).toBe(false);
+  });
+
+  it("vé về sau khi đã dừng ghi thì không mở socket", async () => {
+    let resolveTicket!: (ticket: string) => void;
+    vi.mocked(fetchAsrTicket).mockImplementation(() => new Promise(r => { resolveTicket = r; }));
+    const { result } = renderHook(() => useLocalTranscription());
+    await act(async () => { void result.current.startListening(fakeStream); });
+    await act(async () => result.current.stopListening());
+    await act(async () => resolveTicket("v1.late.sig"));
+    expect(MockWebSocket.instances.length).toBe(0);
   });
 });

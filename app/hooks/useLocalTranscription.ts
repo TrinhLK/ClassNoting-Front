@@ -14,6 +14,7 @@ import {
     mergeFinalSegment,
 } from "../lib/realtime-protocol";
 import type { TranscriptSegment } from "../lib/realtime-protocol";
+import { fetchAsrTicket } from "../lib/asr-ticket-client";
 
 // Giữ re-export để code ngoài hook (nếu có) vẫn import được type cũ.
 export type { TranscriptSegment };
@@ -59,6 +60,7 @@ export default function useLocalTranscription(
     const audioBufferRef = useRef<Int16Array[]>([]); // Buffer audio trong lúc mất kết nối
     const clientCloseRef = useRef(false); // Close do client chủ động (không retry)
     const connectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const connectGenerationRef = useRef(0); // Bỏ kết quả xin vé của lần kết nối đã bị thay thế
     const onPermanentErrorRef = useRef<((code: number) => void) | undefined>(onPermanentError);
     // -----------------------------------------------------
 
@@ -145,102 +147,116 @@ export default function useLocalTranscription(
         if (connectTimeoutRef.current) clearTimeout(connectTimeoutRef.current);
 
         protocolRef.current = 0;
-        const finalUrl = buildRealtimeUrl(serverUrl, language,
-            meetRecording ? { pauseSeconds: MEET_REALTIME_PAUSE_SECONDS } : undefined);
-        const ws = new WebSocket(finalUrl);
-        socketRef.current = ws;
+        // Mỗi lần kết nối (kể cả retry) xin một vé ASR mới: vé chỉ sống 60 giây và dùng một lần.
+        // Trong lúc chờ vé, socketRef = null nên audio được buffer như khi đang reconnect.
+        const generation = ++connectGenerationRef.current;
+        socketRef.current = null;
+        return fetchAsrTicket().then((ticket) => {
+            if (generation !== connectGenerationRef.current || clientCloseRef.current || !isListeningRef.current) return;
+            openSocket(ticket);
+        });
 
-        // [P0] Health-check: WS treo quá 8s ở trạng thái CONNECTING -> ép close để retry
-        connectTimeoutRef.current = setTimeout(() => {
-            if (ws.readyState === WebSocket.CONNECTING) {
-                console.warn(`[WS] Connect timeout ${CONNECT_TIMEOUT_MS}ms -> force close để retry`);
-                ws.close();
-            }
-        }, CONNECT_TIMEOUT_MS);
+        function openSocket(ticket: string | null) {
+            const finalUrl = buildRealtimeUrl(serverUrl, language, {
+                ...(meetRecording ? { pauseSeconds: MEET_REALTIME_PAUSE_SECONDS } : {}),
+                ...(ticket ? { ticket } : {}),
+            });
+            const ws = new WebSocket(finalUrl);
+            socketRef.current = ws;
 
-        ws.onopen = () => {
-            if (connectTimeoutRef.current) {
-                clearTimeout(connectTimeoutRef.current);
-                connectTimeoutRef.current = null;
-            }
-            setConnectionError(null);
-            isReconnectingRef.current = false;
-            reconnectAttemptsRef.current = 0;
-
-            // [P0] Resume AudioContext nếu bị browser suspension
-            if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
-                audioContextRef.current.resume().catch(() => {});
-            }
-
-            if (heartbeatRef.current) clearInterval(heartbeatRef.current);
-
-            // [P0+P2] Heartbeat: gửi silence buffer 16kHz mỗi 8s — giữ connection sống trước Cloudflare idle timeout
-            heartbeatRef.current = setInterval(() => {
-                if (ws.readyState === WebSocket.OPEN) {
-                    if (protocolRef.current >= 2) ws.send(JSON.stringify({ type: "ping" }));
+            // [P0] Health-check: WS treo quá 8s ở trạng thái CONNECTING -> ép close để retry
+            connectTimeoutRef.current = setTimeout(() => {
+                if (ws.readyState === WebSocket.CONNECTING) {
+                    console.warn(`[WS] Connect timeout ${CONNECT_TIMEOUT_MS}ms -> force close để retry`);
+                    ws.close();
                 }
-            }, 8000);
-        };
+            }, CONNECT_TIMEOUT_MS);
 
-        ws.onmessage = (event) => {
-            try {
-                const data = JSON.parse(event.data);
-                handleServerResponse(data);
-            } catch (e) { console.error("Parse error:", e); }
-        };
-
-        ws.onerror = () => {
-            console.warn(`[WS] Error: url=${finalUrl} readyState=${ws.readyState}`);
-        };
-
-        ws.onclose = (event) => {
-            if (connectTimeoutRef.current) {
-                clearTimeout(connectTimeoutRef.current);
-                connectTimeoutRef.current = null;
-            }
-
-            // [FIX] Bỏ qua close của socket ĐÃ BỊ THAY THẾ (race với heartbeat cũ)
-            if (ws !== socketRef.current) return;
-
-            if (heartbeatRef.current) {
-                clearInterval(heartbeatRef.current);
-                heartbeatRef.current = null;
-            }
-
-            // Close do client chủ động (stopListening) hoặc đã không còn nghe -> không retry
-            if (clientCloseRef.current || !isListeningRef.current) return;
-
-            console.warn(`[WS] Connection closed: code=${event.code} reason="${event.reason}" wasClean=${event.wasClean}`);
-
-            // Đánh dấu đang reconnect -> buffer audio thay vì drop
-            isReconnectingRef.current = true;
-
-            const attempts = reconnectAttemptsRef.current;
-            if (attempts < maxReconnectAttempts) {
-                const delay = Math.min(1000 * Math.pow(2, attempts), 16000);
-                const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
-                setConnectionError(
-                    isOffline
-                        ? `Mất mạng internet, đang thử kết nối lại... (${attempts + 1}/${maxReconnectAttempts})`
-                        : `Mất kết nối máy chủ ASR (lỗi ${event.code}), đang thử kết nối lại... (${attempts + 1}/${maxReconnectAttempts})`
-                );
-                // [FIX] Tăng attempts NGAY TẠI ĐÂY (không trong setTimeout) để lần close
-                // kế tiếp vẫn lặp lại được -> retry đúng 5 lần thay vì kẹt ở (1/5)
-                reconnectAttemptsRef.current = attempts + 1;
-                reconnectTimeoutRef.current = setTimeout(() => {
-                    reconnectTimeoutRef.current = null;
-                    setupWebSocket(languageRef.current);
-                }, delay);
-            } else {
-                setConnectionError(
-                    `Mất kết nối máy chủ phiên âm sau ${maxReconnectAttempts} lần thử (lỗi ${event.code}).`
-                );
+            ws.onopen = () => {
+                if (connectTimeoutRef.current) {
+                    clearTimeout(connectTimeoutRef.current);
+                    connectTimeoutRef.current = null;
+                }
+                setConnectionError(null);
                 isReconnectingRef.current = false;
-                isListeningRef.current = false;
-                setIsListening(false);
-                onPermanentErrorRef.current?.(event.code);
-            }
-        };
+                reconnectAttemptsRef.current = 0;
+
+                // [P0] Resume AudioContext nếu bị browser suspension
+                if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+                    audioContextRef.current.resume().catch(() => {});
+                }
+
+                if (heartbeatRef.current) clearInterval(heartbeatRef.current);
+
+                // [P0+P2] Heartbeat: gửi silence buffer 16kHz mỗi 8s — giữ connection sống trước Cloudflare idle timeout
+                heartbeatRef.current = setInterval(() => {
+                    if (ws.readyState === WebSocket.OPEN) {
+                        if (protocolRef.current >= 2) ws.send(JSON.stringify({ type: "ping" }));
+                    }
+                }, 8000);
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    handleServerResponse(data);
+                } catch (e) { console.error("Parse error:", e); }
+            };
+
+            ws.onerror = () => {
+                // Không log finalUrl: URL chứa vé ASR.
+                console.warn(`[WS] Error: server=${serverUrl} readyState=${ws.readyState}`);
+            };
+
+            ws.onclose = (event) => {
+                if (connectTimeoutRef.current) {
+                    clearTimeout(connectTimeoutRef.current);
+                    connectTimeoutRef.current = null;
+                }
+
+                // [FIX] Bỏ qua close của socket ĐÃ BỊ THAY THẾ (race với heartbeat cũ)
+                if (ws !== socketRef.current) return;
+
+                if (heartbeatRef.current) {
+                    clearInterval(heartbeatRef.current);
+                    heartbeatRef.current = null;
+                }
+
+                // Close do client chủ động (stopListening) hoặc đã không còn nghe -> không retry
+                if (clientCloseRef.current || !isListeningRef.current) return;
+
+                console.warn(`[WS] Connection closed: code=${event.code} reason="${event.reason}" wasClean=${event.wasClean}`);
+
+                // Đánh dấu đang reconnect -> buffer audio thay vì drop
+                isReconnectingRef.current = true;
+
+                const attempts = reconnectAttemptsRef.current;
+                if (attempts < maxReconnectAttempts) {
+                    const delay = Math.min(1000 * Math.pow(2, attempts), 16000);
+                    const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+                    setConnectionError(
+                        isOffline
+                            ? `Mất mạng internet, đang thử kết nối lại... (${attempts + 1}/${maxReconnectAttempts})`
+                            : `Mất kết nối máy chủ ASR (lỗi ${event.code}), đang thử kết nối lại... (${attempts + 1}/${maxReconnectAttempts})`
+                    );
+                    // [FIX] Tăng attempts NGAY TẠI ĐÂY (không trong setTimeout) để lần close
+                    // kế tiếp vẫn lặp lại được -> retry đúng 5 lần thay vì kẹt ở (1/5)
+                    reconnectAttemptsRef.current = attempts + 1;
+                    reconnectTimeoutRef.current = setTimeout(() => {
+                        reconnectTimeoutRef.current = null;
+                        setupWebSocket(languageRef.current);
+                    }, delay);
+                } else {
+                    setConnectionError(
+                        `Mất kết nối máy chủ phiên âm sau ${maxReconnectAttempts} lần thử (lỗi ${event.code}).`
+                    );
+                    isReconnectingRef.current = false;
+                    isListeningRef.current = false;
+                    setIsListening(false);
+                    onPermanentErrorRef.current?.(event.code);
+                }
+            };
+        }
     }, [serverUrl, handleServerResponse, meetRecording]);
 
     const startListening = async (rawStream: MediaStream, startTimeOffset: number = 0, language: string = "vi") => {

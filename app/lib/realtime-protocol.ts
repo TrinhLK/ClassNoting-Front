@@ -83,12 +83,14 @@ export const convertFloat32ToInt16 = (buffer: Float32Array): Int16Array => {
 export function buildRealtimeUrl(
   baseUrl: string,
   language: string,
-  extra?: { client?: string; session?: string; pauseSeconds?: number }
+  extra?: { client?: string; session?: string; pauseSeconds?: number; ticket?: string }
 ): string {
   const params = new URLSearchParams({ language });
   if (extra?.client) params.set("client", extra.client);
   if (extra?.session) params.set("session", extra.session);
   if (extra?.pauseSeconds !== undefined) params.set("pause_seconds", String(extra.pauseSeconds));
+  // Vé ASR ngắn hạn (WebSocket trình duyệt không gửi được header Authorization).
+  if (extra?.ticket) params.set("ticket", extra.ticket);
   // baseUrl dạng "wss://host" (không query) — chuẩn hiện tại của app.
   // Server cũ bỏ qua param lạ → tương thích ngược.
   return `${baseUrl}/?${params.toString()}`;
