@@ -41,6 +41,8 @@ it("đủ từ mới thì gọi tóm tắt 1 nhịp và hiển thị", async () 
 });
 
 it("nhịp sau chỉ tóm tắt phần câu mới (không lặp)", async () => {
+  vi.useFakeTimers();
+  try {
   const { rerender } = render(
     <ExtLiveInsight extensionSessionId="ext-test" segments={[seg("s1", longText(45))]} />
   );
@@ -50,10 +52,11 @@ it("nhịp sau chỉ tóm tắt phần câu mới (không lặp)", async () => {
   rerender(
     <ExtLiveInsight extensionSessionId="ext-test" segments={[seg("s1", longText(45)), seg("s2", fresh)]} />
   );
-  await act(async () => {});
+  await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
   expect(vi.mocked(requestSegmentSummary)).toHaveBeenCalledTimes(2);
   // Nhịp 2 chỉ chứa câu mới s2 (~45 từ + tên người nói), không gộp lại s1 (~90 từ)
   const secondText = vi.mocked(requestSegmentSummary).mock.calls[1][0] as string;
   expect(secondText).toContain("mới");
   expect(secondText.split(/\s+/).length).toBeLessThan(60);
+  } finally { vi.useRealTimers(); }
 });

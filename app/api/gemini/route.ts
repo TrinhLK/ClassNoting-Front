@@ -82,7 +82,7 @@ function tokenUsage(usage: any) {
 async function generate(task: ModelTask, mode: keyof typeof MODELS, requestId: string,
   access: Awaited<ReturnType<typeof authorizeAiUsage>>, uid: string, room: string | undefined, signal: AbortSignal) {
   const diagnostic = { requestId, mode };
-  const maxTokens = mode === "full" ? 10000 : mode === "docx_fill" ? 8192 : mode === "speaker_names" ? 4096 : 6000;
+  const maxTokens = mode === "segment" ? 1000 : mode === "full" ? 10000 : mode === "docx_fill" ? 8192 : mode === "speaker_names" ? 4096 : 6000;
   const body = {
     messages: [{ role: "system", content: task.system }, { role: "user", content: task.data }],
     max_tokens: maxTokens,
@@ -150,9 +150,9 @@ async function storedReports(uid: string, scopes: unknown) {
 export async function POST(req: Request) {
   const requestId = crypto.randomUUID();
   const ip = req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  const { allowed } = checkRateLimit(`gemini:${ip}`, 20, 60 * 1000);
+  const { allowed, resetAt } = checkRateLimit(`gemini:${ip}`, 20, 60 * 1000);
   if (!allowed) {
-    return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
+    return NextResponse.json({ error: "Đã đạt giới hạn gửi yêu cầu AI.", code: "AI_USAGE_LIMIT", retryAt: resetAt, requestId }, { status: 429 });
   }
 
   let access: Awaited<ReturnType<typeof authorizeAiUsage>> | undefined;
@@ -189,8 +189,9 @@ export async function POST(req: Request) {
     }
     access = await authorizeAiUsage(auth.uid, scope);
     const signal = AbortSignal.any([req.signal, AbortSignal.timeout(mode === "full" ? 180000 : 90000)]);
+    const room = scope && !Array.isArray(scope) && isValidAiSessionId(scope.id) ? scope.id : undefined;
     const execute = (task: ModelTask) => generate(task, mode as keyof typeof MODELS, requestId, access!, auth.uid,
-      scope && !Array.isArray(scope) && isValidAiSessionId(scope.id) ? scope.id : undefined, signal);
+      room && mode === "segment" ? `live-insights:${room}` : room, signal);
     const generateText = (prompt: string) => execute({ system: dataOnly, data: prompt });
     const complete = (summary: string) => NextResponse.json({ summary }, { headers: { "Cache-Control": "private, no-store" } });
 
@@ -275,33 +276,11 @@ export async function POST(req: Request) {
         : "[]";
       return await complete(cleanText);
     } else if (mode === "segment") {
-      prompt = `
-      Bạn là chuyên gia ghi chép biên bản cuộc họp theo thời gian thực (Live-taker).
-      Nhiệm vụ: Tóm tắt đoạn hội thoại mới nhất ("VĂN BẢN MỚI") để nối tiếp vào biên bản ("NGỮ CẢNH").
-
-      ⚠️ QUAN TRỌNG: TUYỆT ĐỐI CHỈ TRẢ LỜI BẰNG TIẾNG VIỆT. KHÔNG được dùng tiếng Anh hay bất kỳ ngôn ngữ nào khác.
-
-      QUY TRÌNH TƯ DUY (Không in ra):
-      1. So sánh "VĂN BẢN MỚI" với "NGỮ CẢNH" xem có thông tin gì thực sự mới không.
-      2. Nếu "VĂN BẢN MỚI" chỉ là lặp lại ý cũ, lời ậm ừ, hoặc các câu đệm vô nghĩa -> Bỏ qua.
-      3. Nếu có ý mới -> Viết lại súc tích, ngắn gọn nhất có thể.
-
-      YÊU CẦU ĐẦU RA (BẮT BUỘC):
-      - Tuyệt đối KHÔNG nhắc lại những gì đã có trong "NGỮ CẢNH".
-      - Chỉ xuất ra thông tin mới (Incremental Update).
-      - Nếu đoạn văn bản vô nghĩa hoặc lặp hoàn toàn -> Trả về rỗng hoặc câu cực ngắn.
-      - Không dùng các từ nối rườm rà như "Tiếp theo", "Sau đó", "Ông ấy nói rằng". Đi thẳng vào nội dung.
-      - Giữ nguyên thuật ngữ chuyên ngành hoặc tên gọi.
-      - CHỈ SỬ DỤNG TIẾNG VIỆT trong toàn bộ output.
-
-      -----
-      NGỮ CẢNH (Những gì đã diễn ra trước đó):
-      "${previousSummary || "Chưa có thông tin."}"
-      
-      VĂN BẢN MỚI (Cần xử lý):
-      "${text}"
-      -----
-      `;
+      const insight = await execute({
+        system: `${dataOnly} Tóm tắt bằng tiếng Việt, tối đa 4 ý mới từ đoạn hội thoại. Giữ thuật ngữ chuyên ngành. Bỏ ý đã có trong tóm tắt trước. Nếu không có ý mới, trả đúng KHONG_CO_Y_MOI.`,
+        data: JSON.stringify({ text, previousSummary: typeof previousSummary === "string" ? previousSummary.slice(-1800) : "" }),
+      });
+      return complete(stripCjk(insight));
     } else if (mode === "fill_placeholders") {
       const placeholderList = Array.isArray(placeholders) ? placeholders : [];
       if (placeholderList.length === 0) {
@@ -395,16 +374,21 @@ export async function POST(req: Request) {
 
     return complete(stripCjk(await generateText(prompt)));
   } catch (error: unknown) {
-    console.error("[gemini]", { event: "route_failure", requestId });
-    if (error instanceof AiAccountError) {
-      return NextResponse.json({ error: error.message, code: error.code, settingsUrl: error.code === "PREMIUM_MINUTES_REQUIRED" ? "/settings#minutes" : AI_SETTINGS_URL }, { status: error.status });
-    }
     const upstreamStatus = (error as { status?: number } | null)?.status ?? 0;
+    console.error("[gemini]", { event: "route_failure", requestId,
+      reason: error instanceof AiAccountError ? error.code : upstreamStatus || "UNAVAILABLE" });
+    if (error instanceof AiAccountError) {
+      return NextResponse.json({ error: error.message, code: error.code, requestId, retryAt: error.retryAt,
+        settingsUrl: error.code === "PREMIUM_MINUTES_REQUIRED" ? "/settings#minutes" : AI_SETTINGS_URL }, { status: error.status });
+    }
+    if (upstreamStatus === 429 && !access?.personal) {
+      return NextResponse.json({ error: "Gemini đang giới hạn lượt gọi.", code: "AI_PROVIDER_LIMIT", requestId }, { status: 429 });
+    }
     const personal = access?.personal;
     const status = personal && [400, 401, 403, 429].includes(upstreamStatus) ? 422 : 503;
     const message = status === 422
       ? "Gemini API key riêng không hợp lệ, chưa có quyền dùng model hoặc đã hết hạn mức."
       : "AI tạm thời không xử lý được. Vui lòng thử lại sau.";
-    return NextResponse.json({ error: message, code: status === 422 ? "PERSONAL_AI_ERROR" : "AI_UNAVAILABLE", settingsUrl: AI_SETTINGS_URL }, { status });
+    return NextResponse.json({ error: message, code: status === 422 ? "PERSONAL_AI_ERROR" : "AI_UNAVAILABLE", requestId, settingsUrl: AI_SETTINGS_URL }, { status });
   }
 }

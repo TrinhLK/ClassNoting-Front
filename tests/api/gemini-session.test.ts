@@ -37,7 +37,7 @@ it.each([null, "", " ", 123, {}, [], "bad\r\nheader", "has space", "é", "x".rep
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it.each([400, 401, 403, 429, 500, 503])("does not retry or switch models on provider status %d", async status => {
+it.each([400, 401, 403, 500, 503])("does not retry or switch models on provider status %d", async status => {
   fetchMock.mockResolvedValueOnce(new Response("provider body", { status }));
   expect((await POST(makeRequest(body()))).status).toBe(503);
   expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -53,4 +53,13 @@ it("fails without retry if the model response is empty", async () => {
   fetchMock.mockResolvedValueOnce(Response.json({ choices: [] }));
   expect((await POST(makeRequest(body()))).status).toBe(422);
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("reports provider throttling without retrying and caps live output separately", async () => {
+  fetchMock.mockResolvedValueOnce(new Response("", { status: 429 }));
+  const response = await POST(makeRequest(body()));
+  expect(response.status).toBe(429);
+  expect(await response.json()).toMatchObject({ code: "AI_PROVIDER_LIMIT", requestId: expect.any(String) });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body).max_tokens).toBe(1000);
 });

@@ -32,8 +32,11 @@ export async function reserveModelCall(uid: string, personal: boolean, bytes: nu
       const data = snapshots[index].data();
       const calls = data?.minute === minute ? Number(data.calls) || 0 : 0;
       const used = data?.day === day ? Number(data.units) || 0 : 0;
-      if (calls >= entry.perMinute || used + units > entry.daily) {
-        throw new AiAccountError("AI_USAGE_LIMIT", "Đã đạt giới hạn xử lý AI. Vui lòng thử lại sau.", 429);
+      if (used + units > entry.daily) {
+        throw new AiAccountError("AI_DAILY_LIMIT", "Đã đạt hạn mức AI trong ngày.", 429, (day + 1) * 86_400_000);
+      }
+      if (calls >= entry.perMinute) {
+        throw new AiAccountError("AI_USAGE_LIMIT", "Đã đạt giới hạn số lượt gọi AI trong phút này.", 429, (minute + 1) * 60_000);
       }
       return { minute, day, calls: calls + 1, units: used + units };
     });

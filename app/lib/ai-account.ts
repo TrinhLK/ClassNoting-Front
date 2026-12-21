@@ -7,7 +7,7 @@ import { aiQuotaStatus, effectiveAiQuota, FREE_MEETING_LIMIT, normalizeAiUsage }
 export { FREE_MEETING_LIMIT } from "./ai-quota";
 export const AI_SETTINGS_URL = "/settings#gemini";
 export class AiAccountError extends Error {
-  constructor(public code: string, message: string, public status = 400) { super(message); }
+  constructor(public code: string, message: string, public status = 400, public retryAt?: number) { super(message); }
 }
 
 // These top-level collections are denied to client SDKs by the deployed default-deny

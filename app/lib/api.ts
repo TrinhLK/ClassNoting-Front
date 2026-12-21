@@ -66,6 +66,8 @@ export async function postGemini(body: Record<string, unknown> & { sessionId: st
       const err = new Error(data.error || `HTTP ${response.status}`);
       (err as any).status = response.status;
       (err as any).code = data.code;
+      (err as any).retryAt = data.retryAt;
+      (err as any).requestId = data.requestId;
       if (data.settingsUrl && ["PERSONAL_AI_ERROR", "PREMIUM_MINUTES_REQUIRED", "AI_CONFIG"].includes(data.code) && typeof window !== "undefined") {
         const { toast } = await import("sonner");
         const needsMinutes = data.code === "PREMIUM_MINUTES_REQUIRED";
@@ -170,6 +172,7 @@ export const startTranscriptionJob = async (
 // [SỬA] Dùng Gemini (Next.js API) để trả kết quả NGAY LẬP TỨC
 export const requestSegmentSummary = async (text: string, sessionId: string, previousSummary: string = "", aiMeeting?: AiMeetingScope): Promise<string> => {
   const data = await postGemini({ text, previousSummary, sessionId, aiMeeting, mode: "segment" });
+  if (typeof data.summary === "string" && data.summary.trim() === "KHONG_CO_Y_MOI") return "";
   if (typeof data.summary === "string" && data.summary.trim()) return data.summary;
   throw new Error("AI chưa trả nội dung tóm tắt. Vui lòng thử lại.");
 };
