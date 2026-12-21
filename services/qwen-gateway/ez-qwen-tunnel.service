@@ -1,0 +1,18 @@
+[Unit]
+Description=Cloudflare Tunnel for Qwen4
+After=network-online.target ez-qwen-gateway.service
+Wants=network-online.target ez-qwen-gateway.service
+
+[Service]
+DynamicUser=yes
+LoadCredential=tunnel-token:/etc/ez-qwen/tunnel-token
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate run --token-file ${CREDENTIALS_DIRECTORY}/tunnel-token
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
