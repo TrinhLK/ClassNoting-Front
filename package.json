@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "node scripts/dev-chrome.mjs",
     "dev:server": "next dev",
-    "build": "next build",
+    "build": "node scripts/check-public-env.mjs env && next build && node scripts/check-public-env.mjs bundle .next/static",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
@@ -20,9 +20,10 @@
     "start:vinext": "wrangler dev --config dist/server/wrangler.json",
     "deploy:vinext": "vinext-cloudflare deploy --config dist/server/wrangler.json",
     "typecheck:cloudflare": "tsc --noEmit -p tsconfig.worker.json",
-    "build:cloudflare": "NEXT_PUBLIC_APP_URL=https://noting.io.vn NEXT_PUBLIC_BASE_URL=https://noting.io.vn vite build",
+    "build:cloudflare": "node scripts/check-public-env.mjs env && NEXT_PUBLIC_APP_URL=https://noting.io.vn NEXT_PUBLIC_BASE_URL=https://noting.io.vn vite build && node scripts/check-public-env.mjs bundle dist/client",
     "deploy:cloudflare": "wrangler deploy --config dist/server/wrangler.json && npm run deploy:share",
     "deploy:share": "node scripts/prepare-share-worker.mjs && wrangler deploy --config dist/server/wrangler.share.json",
+    "check:secrets": "node scripts/check-public-env.mjs env && node scripts/check-public-env.mjs bundle dist/client .next/static",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

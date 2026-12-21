@@ -8,3 +8,8 @@ artifacts
 .superdesign
 *.tsbuildinfo
 npm-debug.log*
+# Bí mật Wrangler local và output build Cloudflare (dist/server có bản sao .dev.vars)
+.dev.vars*
+dist
+.wrangler
+.vinext
