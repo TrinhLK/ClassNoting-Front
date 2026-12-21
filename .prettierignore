@@ -1,0 +1,17 @@
+node_modules
+.next
+dist
+out
+build
+coverage
+artifacts
+playwright-report
+test-results
+.vinext
+.wrangler
+.superdesign
+.openchamber
+public
+package-lock.json
+*.tsbuildinfo
+next-env.d.ts

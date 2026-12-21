@@ -1,0 +1,84 @@
+# Môi trường LOCAL cho ClassNoting. Không dùng cho production.
+# Yêu cầu: 3 repo nằm cạnh nhau trong cùng thư mục cha
+#   ClassNoting-Front/ (file này), ClassNoting-Realtime-Server/, ClassNoting-File-Processing/
+# Bí mật lấy từ .env.local (đã gitignore), không ghi giá trị vào file này.
+#
+#   docker compose up -d --wait            # web + asr
+#   docker compose logs -f web             # xem log 1 service
+#   docker compose --profile file-processing up -d   # thêm ASR offline (nặng, tùy chọn)
+#   docker compose down
+
+services:
+  web:
+    image: node:22-bookworm-slim
+    working_dir: /app
+    command: sh -c "npm ci && npx next dev --hostname 0.0.0.0 --port 3000"
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env.local
+    environment:
+      # Trình duyệt chạy trên máy host nên gọi ASR qua localhost (không phải tên service).
+      NEXT_PUBLIC_REALTIME_PROCESSING_SERVER: ws://localhost:6006
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      NEXT_PUBLIC_BASE_URL: http://localhost:3000
+      GOOGLE_REDIRECT_URI: http://localhost:3000/api/drive/callback
+      NEXT_TELEMETRY_DISABLED: "1"
+      WATCHPACK_POLLING: "true"
+    volumes:
+      - .:/app
+      # node_modules và .next của Linux tách khỏi bản macOS trên host
+      - web_node_modules:/app/node_modules
+      - web_next:/app/.next
+    depends_on:
+      asr:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 10s
+      start_period: 300s
+      retries: 5
+
+  asr:
+    build:
+      context: ../ClassNoting-Realtime-Server
+    ports:
+      - "6006:6006"
+    environment:
+      PORT: "6006"
+      ASR_HOST: 0.0.0.0
+      # Không đặt CLOUDFLARE_TUNNEL_TOKEN ở local: server chạy không có tunnel.
+    healthcheck:
+      # Lần đầu server tải ~400 MB model trước khi mở cổng nên cần start_period dài.
+      test: ["CMD", "python", "-c", "import socket;s=socket.create_connection(('localhost',6006),3);s.close()"]
+      interval: 15s
+      timeout: 5s
+      start_period: 900s
+      retries: 3
+    volumes:
+      # Giữ model tải về giữa các lần khởi động
+      - asr_models_vi:/app/model_vi
+      - asr_models_en:/app/model_en
+      - asr_models_gipformer:/app/model_gipformer
+      - asr_models_ft:/app/model_ft
+
+  file-processing:
+    profiles: ["file-processing"]
+    build:
+      context: ../ClassNoting-File-Processing
+      dockerfile: Dockerfile.cpu
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    volumes:
+      - fp_cache:/workspace/cache
+
+volumes:
+  web_node_modules:
+  web_next:
+  asr_models_vi:
+  asr_models_en:
+  asr_models_gipformer:
+  asr_models_ft:
+  fp_cache:
