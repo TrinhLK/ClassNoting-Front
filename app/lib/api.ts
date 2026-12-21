@@ -1,4 +1,3 @@
-import { noticesChanged } from "./meeting-issues-client";
 // app/lib/api.ts
 import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { storage, auth } from "./firebase";
@@ -67,10 +66,6 @@ export async function postGemini(body: Record<string, unknown> & { sessionId: st
       const err = new Error(data.error || `HTTP ${response.status}`);
       (err as any).status = response.status;
       (err as any).code = data.code;
-      (err as any).retryAt = data.retryAt;
-      (err as any).requestId = data.requestId;
-      (err as any).noticeSaved = data.noticeSaved;
-      if (data.noticeSaved && typeof window !== "undefined") window.dispatchEvent(new Event(noticesChanged));
       if (data.settingsUrl && ["PERSONAL_AI_ERROR", "PREMIUM_MINUTES_REQUIRED", "AI_CONFIG"].includes(data.code) && typeof window !== "undefined") {
         const { toast } = await import("sonner");
         const needsMinutes = data.code === "PREMIUM_MINUTES_REQUIRED";
@@ -175,21 +170,43 @@ export const startTranscriptionJob = async (
 // [SỬA] Dùng Gemini (Next.js API) để trả kết quả NGAY LẬP TỨC
 export const requestSegmentSummary = async (text: string, sessionId: string, previousSummary: string = "", aiMeeting?: AiMeetingScope): Promise<string> => {
   const data = await postGemini({ text, previousSummary, sessionId, aiMeeting, mode: "segment" });
-  if (typeof data.summary === "string" && data.summary.trim() === "KHONG_CO_Y_MOI") return "";
   if (typeof data.summary === "string" && data.summary.trim()) return data.summary;
   throw new Error("AI chưa trả nội dung tóm tắt. Vui lòng thử lại.");
 };
 
 // Gọi Gemini trả về Text luôn
 export const requestSummary = async (
+  text: string,
   sessionId: string,
-  summaryOperationId: string,
-  summaryTemplate?: { id: string; custom: boolean; version?: string }
+  templateStructure?: string,
+  objectives?: string,
+  createdAt?: number,
+  duration?: number,
+  summaryOperationId?: string
 ): Promise<string> => {
-  const data = await postGemini({ mode: "full", sessionId, timeZone: getLocalReportTimeZone(),
-    summaryOperationId, summaryTemplate, summaryMode: "detailed" }, 51 * 60_000);
-  if (typeof data.summary !== "string" || !data.summary.trim()) throw new Error("AI chưa trả biên bản.");
-  return data.summary;
+  try {
+    const data = await postGemini({
+      text: text,
+      mode: "full", // Báo hiệu tóm tắt full
+      sessionId,
+      templateStructure: templateStructure,
+      meetingObjectives: objectives,
+      createdAt: createdAt,
+      duration: duration,
+      timeZone: getLocalReportTimeZone(),
+      summaryOperationId,
+    });
+
+    if (data.summary) {
+      return data.summary;
+    }
+
+    throw new Error("Model trả về nội dung rỗng");
+
+  } catch (e) {
+    console.error("Lỗi Full Summary:", e);
+    throw e;
+  }
 };
 
 export interface FillContext {

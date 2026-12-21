@@ -396,6 +396,11 @@ export default function MinutesState() {
             <AIChatModal
                 isOpen={showAIChat}
                 onClose={() => setShowAIChat(false)}
+                contextText={showAIChat ? meetings.filter(m => selectedIds.has(m.id)).map(m => `
+--- DOCUMENT ID: ${m.id} | TITLE: ${m.title} (${new Date(m.createdAt).toLocaleDateString()}) ---
+${m.summary}
+---------------------------------------------
+`).join("\n\n") : ""}
                 contextCount={selectedIds.size}
                 meetingIds={Array.from(selectedIds)}
                 onClearContext={() => {

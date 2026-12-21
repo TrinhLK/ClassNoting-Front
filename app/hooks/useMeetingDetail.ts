@@ -1,23 +1,26 @@
 "use client";
+import { meetingEvidence } from "../lib/meeting-evidence";
 import { useState, useCallback, useEffect } from "react";
 import type { Meeting } from "../lib/db";
 import { checkMeetingPremium } from "../lib/minute-client";
 import type { MeetingTemplate } from "../lib/templates";
+import { meetingTemplateInstruction } from "../lib/templates";
 
 export type MeetingTab = "transcript" | "summary" | "chat" | "participants";
 
 export function useMeetingDetail(
   initialMeeting: Meeting,
-  onSummarize?: (m: Meeting, template?: MeetingTemplate) => void,
+  onSummarize?: (m: Meeting, text: string, structure?: string, wordTemplate?: MeetingTemplate) => void,
   onBack?: () => void,
   toast?: { success: (m: string) => void; info: (m: string) => void; error: (m: string) => void },
+  loadFullMeeting?: (meeting: Meeting) => Promise<Meeting>,
 ) {
   const [meeting, setMeeting] = useState(initialMeeting);
   useEffect(() => {
     setMeeting(current => ({ ...current, status: initialMeeting.status,
       summaryProgress: initialMeeting.summaryProgress, summary: initialMeeting.summary,
-      summaryNeedsReview: initialMeeting.summaryNeedsReview, errorMessage: initialMeeting.errorMessage }));
-  }, [initialMeeting.status, initialMeeting.summaryProgress, initialMeeting.summary, initialMeeting.summaryNeedsReview, initialMeeting.errorMessage]);
+      errorMessage: initialMeeting.errorMessage }));
+  }, [initialMeeting.status, initialMeeting.summaryProgress, initialMeeting.summary, initialMeeting.errorMessage]);
   const { participants, attendanceObservations, chatMessages, chatStats } = initialMeeting;
   useEffect(() => {
     setMeeting(current => ({ ...current, participants, attendanceObservations, chatMessages, chatStats }));
@@ -43,10 +46,16 @@ export function useMeetingDetail(
   const handleSummarizeRequest = useCallback(async (template: MeetingTemplate) => {
     if (!onSummarize) return;
     setShowTemplateModal(false);
-    onSummarize(meeting, template);
-    toast?.info(`Đang tóm tắt theo mẫu: ${template.name}...`);
-    onBack?.();
-  }, [meeting, onSummarize, toast, onBack]);
+    try {
+      const full = loadFullMeeting ? await loadFullMeeting(meeting) : meeting;
+      const fullText = meetingEvidence(full, { includeEvidenceIds: false });
+      onSummarize(full, fullText, meetingTemplateInstruction(template), template);
+      toast?.info(`Đang tóm tắt theo mẫu: ${template.name}...`);
+      onBack?.();
+    } catch (error) {
+      toast?.error(error instanceof Error ? error.message : "Không thể tải đầy đủ nội dung cuộc họp");
+    }
+  }, [meeting, onSummarize, toast, onBack, loadFullMeeting]);
 
   return {
     meeting,

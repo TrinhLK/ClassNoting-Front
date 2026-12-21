@@ -21,7 +21,7 @@
 | ASR offline (file) | RunPod Serverless `handler.py` (prod), FastAPI `main.py` (dev), Zipformer + Pyannote/diarize + FFmpeg | Python 3.11, pyannote-audio 4.0.2, PyTorch 2.4 CUDA 12.4 |
 | Database / Storage | Firebase Firestore + Firebase Storage (Admin SDK phía server) | firebase ^12.7, firebase-admin ^13.10 |
 | Cache client | IndexedDB (draft offline) | |
-| AI tóm tắt | Google Gemini trực tiếp cho Live Insight và Tóm tắt lại. Qwen4 trên VPS hiện tắt cho hai luồng này. | |
+| AI tóm tắt | Qwen4 (llama.cpp trên VPS, qua Cloudflare Access) ưu tiên; Google Gemini dự phòng; OpenCode Go | |
 | Reverse proxy / tunnel | Cloudflare (DNS, Workers, Tunnel, Access); Caddy dự kiến cho VPS | |
 | Auth | Firebase Authentication với Google OAuth; OAuth client riêng cho Google Drive import | |
 | Thanh toán / khác | MoMo, Gmail SMTP (nodemailer), MeetingBaaS (bot vào Meet) | |

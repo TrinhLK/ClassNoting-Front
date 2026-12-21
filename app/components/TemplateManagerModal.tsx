@@ -5,8 +5,6 @@ import { X, LayoutTemplate, Plus, Trash2, Check, Sparkles, Loader2, Upload } fro
 import { useAuth } from "../context/AuthContext";
 import { useGlobalUI } from "../context/GlobalUIProvider";
 import { MeetingTemplate, DEFAULT_TEMPLATES, MAX_TEMPLATE_CHARACTERS } from "../lib/templates";
-import type { WordCleanup } from "../lib/docx/word-package";
-import { compileSummaryTemplate } from "../lib/summary-template-spec";
 import { getCustomTemplates, saveCustomTemplate, deleteCustomTemplate } from "../lib/db";
 
 export default function TemplateManagerModal({
@@ -41,7 +39,6 @@ export default function TemplateManagerModal({
   const [sourceMode, setSourceMode] = useState<NonNullable<MeetingTemplate["sourceMode"]>>("auto");
   const [isImporting, setIsImporting] = useState(false);
   const [importError, setImportError] = useState("");
-  const [wordCleanup, setWordCleanup] = useState<WordCleanup[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const importVersion = useRef(0);
   const templateStructRef = useRef<HTMLTextAreaElement>(null);
@@ -63,7 +60,6 @@ export default function TemplateManagerModal({
     setNewTemplateName(""); setNewTemplateDesc(""); setNewTemplateStructure("");
     setSourceFileName(""); setSourceMode("auto"); setImportError("");
     setSourceWordFile(null);
-    setWordCleanup([]);
     setWordForms([]); setWordFormIndex(undefined);
   };
 
@@ -71,18 +67,18 @@ export default function TemplateManagerModal({
     const version = ++importVersion.current;
     setIsImporting(true); setImportError("");
     try {
-      const { readWordTemplate, readWordTemplateImport } = await import("../lib/docx/templateReader");
-      const imported = await readWordTemplateImport(file);
+      const { readWordTemplate } = await import("../lib/docx/templateReader");
+      // Validate the package before inspecting or retaining it.
+      const fullStructure = await readWordTemplate(file);
       const { wordTemplateForms, selectWordForm } = await import("../lib/docx/wordTemplate");
-      const forms = await wordTemplateForms(imported.file);
+      const forms = await wordTemplateForms(file);
       const selected = forms.length ? 0 : undefined;
-      const structure = selected===undefined ? imported.markdown : await readWordTemplate(new File([await selectWordForm(imported.file,selected)],file.name));
+      const structure = selected===undefined ? fullStructure : await readWordTemplate(new File([await selectWordForm(file,selected)],file.name));
       if (version !== importVersion.current) return;
       setNewTemplateStructure(structure);
       setNewTemplateName(file.name.replace(/\.(docx|dotx)$/i, ""));
       setNewTemplateDesc(""); setSourceMode("auto"); setSourceFileName(file.name);
-      setSourceWordFile(imported.file);
-      setWordCleanup(imported.changes);
+      setSourceWordFile(file);
       setWordForms(forms); setWordFormIndex(selected);
       setIsCreatingTemplate(true);
     } catch (error) {
@@ -113,15 +109,11 @@ export default function TemplateManagerModal({
     }, 0);
   };
 
-  const draftLayout = previewLayout({ structure: newTemplateStructure, sourceMode });
-  const selectedLayout = previewLayout(selectedTemplate);
-
   const handleCreateTemplate = async () => {
     if (!user) return;
     if (!newTemplateName.trim() || !newTemplateStructure.trim()) return toast.warning("Nhập tên và cấu trúc!");
     if (newTemplateStructure.length > MAX_TEMPLATE_CHARACTERS) return toast.warning("Mẫu tối đa 40.000 ký tự.");
     if (isSubmitting || isImporting) return;
-    if (!draftLayout.spec) return toast.warning(draftLayout.error);
     setIsSubmitting(true);
     try {
       const savedSource = sourceWordFile
@@ -265,18 +257,6 @@ export default function TemplateManagerModal({
                     {isImporting ? "Đang đọc mẫu Word..." : sourceFileName ? "Thay file Word" : "Tải mẫu Word lên"}
                   </button>
                   {sourceFileName && <p className="mt-1 break-all">{sourceFileName}</p>}
-                  {sourceFileName && <div role="status" className="mt-2 text-xs">
-                    {wordCleanup.length === 0 ? "Đã kiểm tra. Không có thành phần cần loại bỏ." : (
-                      <details>
-                        <summary className="cursor-pointer font-medium">Đã làm sạch file Word. Xem chi tiết.</summary>
-                        <ul className="mt-1 max-h-40 overflow-y-auto pl-4 list-disc">
-                          {wordCleanup.map(({ part, kind, count }) => (
-                            <li key={JSON.stringify([part, kind])} className="break-all">{kind} ({count}) · <code>{part}</code></li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
-                  </div>}
                   {wordForms.length>1 && <label className="block mt-2">Phạm vi mẫu Word
                     <select aria-label="Phạm vi mẫu Word" value={wordFormIndex??"all"} disabled={isImporting || isSubmitting} className="block w-full mt-1 rounded border p-2 bg-white" onChange={async e=>{
                       if(!sourceWordFile) return;
@@ -364,8 +344,7 @@ export default function TemplateManagerModal({
                     className="w-full min-h-[160px] p-3 border rounded-lg font-mono text-sm focus:ring-2 focus:ring-indigo-500 outline-none resize-none bg-slate-50"
                     placeholder={`# MẪU BIÊN BẢN \n\n## 1. PHẦN 1...\n## 2. PHẦN 2...`}
                   />
-                  <p className="text-xs text-slate-500 mt-1">{newTemplateStructure.length.toLocaleString("vi-VN")} / 40.000 ký tự. {sourceWordFile ? "File Word gốc được lưu để giữ phông chữ, căn lề, bảng và bố cục khi tải DOCX. AI dùng phần bố cục dưới đây để sắp xếp nội dung cuộc họp." : "Có thể sửa hoặc nhập Markdown trực tiếp. Tải file Word lên nếu cần giữ định dạng khi xuất DOCX."}</p>
-                  {newTemplateStructure.trim() && <TemplateLayoutPreview layout={draftLayout} />}
+                  <p className="text-xs text-slate-500 mt-1">{newTemplateStructure.length.toLocaleString("vi-VN")} / 40.000 ký tự. {sourceWordFile ? "File Word gốc được lưu để giữ phông chữ, căn lề, bảng và bố cục khi tải DOCX. Phần chữ bên trên dùng để hướng dẫn AI viết nội dung." : "Có thể sửa hoặc nhập Markdown trực tiếp. Tải file Word lên nếu cần giữ định dạng khi xuất DOCX."}</p>
                 </div>
                 <div className="flex justify-end gap-3 pt-4 border-t">
                   <button
@@ -376,7 +355,7 @@ export default function TemplateManagerModal({
                   </button>
                   <button
                     onClick={handleCreateTemplate}
-                    disabled={isSubmitting || isImporting || !draftLayout.spec}
+                    disabled={isSubmitting || isImporting}
                     className="px-6 py-2 bg-indigo-600 text-white font-bold rounded-lg hover:bg-indigo-700 shadow-md disabled:opacity-50"
                   >
                     {isSubmitting ? "Đang lưu..." : "Lưu mẫu mới"}
@@ -389,17 +368,18 @@ export default function TemplateManagerModal({
                   <h2 className="text-2xl font-bold text-slate-800">{selectedTemplate.name}</h2>
                   <p className="text-slate-500">{selectedTemplate.description}</p>
                   {selectedTemplate.sourceFileName && <p className="text-xs text-indigo-600 mt-2 break-all">File mẫu: {selectedTemplate.sourceFileName}</p>}
-
+                  {selectedTemplate.sourceMode && <p className="text-xs text-slate-500 mt-1">{selectedTemplate.sourceMode === "outline" ? "Dùng các tiêu đề làm khung tóm tắt." : selectedTemplate.sourceMode === "example" ? "Viết báo cáo mới theo bố cục và văn phong mẫu; không dùng lại dữ kiện ví dụ." : "Tự nhận diện khung tiêu đề hoặc báo cáo có ví dụ để áp dụng cho cuộc họp mới."}</p>}
                 </div>
                 <div className="flex-1 overflow-y-auto bg-slate-50 rounded-xl border p-6">
                   {selectedTemplate.sourceFileName && !selectedTemplate.wordSource && <p className="mb-3 text-sm text-amber-800">Mẫu cũ chỉ lưu phần chữ. Hãy tải lại file Word gốc để xuất DOCX giữ đúng định dạng.</p>}
-                  <TemplateLayoutPreview layout={selectedLayout} />
-                  <p className="mt-3 text-sm text-slate-600">AI sẽ đọc toàn bộ bản ghi theo mẫu này. Cuộc họp dài có thể mất nhiều phút. Hãy giữ tab mở đến khi hoàn tất.</p>
+                  <pre className="whitespace-pre-wrap font-mono text-sm text-slate-600 leading-relaxed">
+                    {selectedTemplate.structure}
+                  </pre>
                 </div>
                 <div className="mt-6 flex justify-end">
                   <button
                     onClick={async () => {
-                      if (isSubmitting || !selectedLayout.spec) return;
+                      if (isSubmitting) return;
                       setIsSubmitting(true);
                       try {
                         await onSelectTemplate(selectedTemplate);
@@ -408,7 +388,7 @@ export default function TemplateManagerModal({
                         setIsSubmitting(false);
                       }
                     }}
-                    disabled={isSubmitting || !selectedLayout.spec}
+                    disabled={isSubmitting}
                     className={`px-6 py-3 text-white font-bold rounded-xl shadow-lg flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed ${actionIcon === "sparkles" ? "bg-orange-600 hover:bg-orange-700" : "bg-indigo-600 hover:bg-indigo-700"
                       }`}
                   >
@@ -430,26 +410,6 @@ export default function TemplateManagerModal({
           </div>
         </div>
       </div>
-    </div>
-  );
-}
-
-
-function previewLayout(template: Pick<MeetingTemplate, "structure" | "sourceMode">) {
-  try { return { spec: compileSummaryTemplate(template), error: "" }; }
-  catch (error) { return { spec: null, error: (error as Error).message }; }
-}
-
-function TemplateLayoutPreview({ layout }: { layout: ReturnType<typeof previewLayout> }) {
-  if (!layout.spec) return <p className="mt-3 text-sm text-amber-800">{layout.error}</p>;
-  return (
-    <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700">
-      <p className="font-semibold">{layout.spec.title}</p>
-      <ul className="mt-2 list-disc space-y-1 pl-5">
-        {layout.spec.sections.map(({ title, columns }, index) => (
-          <li key={index}>{title}{columns && <span className="ml-2 text-slate-500">{columns.join(" · ")}</span>}</li>
-        ))}
-      </ul>
     </div>
   );
 }

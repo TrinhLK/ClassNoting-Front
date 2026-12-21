@@ -1,7 +1,8 @@
-import { MAX_TEMPLATE_FILE_BYTES, sanitizeWordFile } from "./word-package";
+import JSZip from "jszip";
 import { MAX_TEMPLATE_CHARACTERS } from "../templates";
 
-export { MAX_TEMPLATE_FILE_BYTES };
+export const MAX_TEMPLATE_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_UNPACKED_BYTES = 20 * 1024 * 1024;
 
 function inline(node: Node): string {
   if (node.nodeType === 3) return node.textContent || "";
@@ -46,18 +47,25 @@ export function templateHtmlToMarkdown(html: string): string {
   return Array.from(doc.body.children).map(e => block(e)).join("").trim();
 }
 
+/** Extract prompt context only. The caller separately retains the original Word package for export. */
 export async function readWordTemplate(file: File): Promise<string> {
-  return (await readWordTemplateImport(file)).markdown;
-}
-
-export async function readWordTemplateImport(file: File) {
   if (!/\.(docx|dotx)$/i.test(file.name)) throw new Error("Chọn file Word .docx hoặc .dotx. Với .doc, hãy lưu lại thành .docx trước.");
   if (file.size > MAX_TEMPLATE_FILE_BYTES) throw new Error("File mẫu tối đa 5 MB. Hãy bỏ bớt hình ảnh hoặc nội dung không cần thiết.");
+  let buffer: ArrayBuffer;
+  try { buffer = await file.arrayBuffer(); } catch { throw new Error("Không đọc được file. Hãy chọn lại file Word."); }
   try {
-    const { blob, changes } = await sanitizeWordFile(file);
-    const cleanedFile = blob === file ? file : new File([blob], file.name, { type: file.type, lastModified: file.lastModified });
+    const zip = await JSZip.loadAsync(buffer);
+    const entries = Object.values(zip.files);
+    if (entries.length > 2000) throw new Error("TEMPLATE_TOO_LARGE");
+    let unpacked = 0;
+    for (const entry of entries) {
+      // JSZip reads these sizes from the central directory before decompression.
+      unpacked += (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize || 0;
+      if (unpacked > MAX_UNPACKED_BYTES) throw new Error("TEMPLATE_TOO_LARGE");
+    }
+    if (!zip.file("word/document.xml")) throw new Error("INVALID_WORD_DOCUMENT");
     const mammoth = (await import("mammoth/mammoth.browser")).default;
-    const result = await mammoth.convertToHtml({ arrayBuffer: await cleanedFile.arrayBuffer() }, {
+    const result = await mammoth.convertToHtml({ arrayBuffer: buffer }, {
       externalFileAccess: false,
       includeEmbeddedStyleMap: false,
       convertImage: mammoth.images.imgElement(() => Promise.resolve({ src: "" })),
@@ -65,10 +73,9 @@ export async function readWordTemplateImport(file: File) {
     const markdown = templateHtmlToMarkdown(result.value);
     if (!markdown.trim()) throw new Error("TEMPLATE_EMPTY");
     if (markdown.length > MAX_TEMPLATE_CHARACTERS) throw new Error("TEMPLATE_TOO_LARGE");
-    return { markdown, file: cleanedFile, changes };
+    return markdown;
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
-    if (message === "UNSAFE_WORD_XML") throw new Error("Mẫu Word có khai báo DTD hoặc ENTITY trong XML. Hãy lưu lại thành file Word mới rồi thử lại.");
     if (message === "TEMPLATE_EMPTY") throw new Error("File không có văn bản đọc được. Hãy dùng mẫu có tiêu đề hoặc nội dung dạng chữ, thay vì ảnh scan.");
     if (message === "TEMPLATE_TOO_LARGE") throw new Error("Mẫu quá dài hoặc quá lớn sau khi giải nén. Hãy rút gọn còn tối đa 40.000 ký tự và bỏ hình ảnh không cần thiết.");
     throw new Error("Không đọc được tài liệu Word. File có thể bị lỗi hoặc được bảo vệ bằng mật khẩu; hãy lưu lại thành .docx rồi thử lại.");

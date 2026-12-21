@@ -13,8 +13,6 @@ import LiveHeader from "./Live/Header";
 import LiveStatusBar from "./Live/StatusBar";
 import TranscriptView from "./Live/TranscriptView";
 import LVSummaryPanel from "./Live/LVSummaryPanel";
-import LiveSummaryNotice from "./Live/LiveSummaryNotice";
-import { LIVE_SUMMARY_INTERVAL_MS, liveBatchLength, liveContext, liveSummaryIssue, type LiveSummaryIssue } from "../lib/live-summary-status";
 import MeetActivityPanel from "./Live/MeetActivityPanel";
 import { MEETING_STATUS } from "../lib/constants";
 import { createAiSessionId } from "../lib/ai-session";
@@ -62,7 +60,6 @@ export default function LiveRecordingState({
   initialCaptureSystemAudio?: boolean
 }) {
   const { user } = useAuth();
-  const [summaryIssue, setSummaryIssue] = useState<LiveSummaryIssue | null>(null);
   const [summaries, setSummaries] = useState<SummaryItem[]>([]);
   const [timer, setTimer] = useState(0);
   const [volume, setVolume] = useState(0);
@@ -149,77 +146,102 @@ export default function LiveRecordingState({
   const bufferTextRef = useRef("");
   // Independent of the public live-share ID; retained across pause/resume.
   const aiSessionIdRef = useRef<string | null>(null);
-  const summaryTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const recentInsights = useRef<string[]>([]);
-  const summaryBusyRef = useRef<string | null>(null);
-  const summaryIssueRef = useRef<LiveSummaryIssue | null>(null);
-  const summaryFailuresRef = useRef(0);
-  const nextSummaryAtRef = useRef(0);
-  const pendingSummaryRef = useRef<{ text: string; timestamp: number } | null>(null);
+  const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const wordCountRef = useRef(0);
 
-  const flushBuffer = useCallback(async function flush(manual = false) {
-    if (!premiumRef.current || summaryBusyRef.current || captureCancelled.current || saveInFlight.current) return;
-    const issue = summaryIssueRef.current;
-    if (issue && !manual && !issue.automatic) return;
-    const earliest = Math.max(nextSummaryAtRef.current, issue?.retryAt ?? 0);
-    if (!pendingSummaryRef.current && !bufferTextRef.current.trim()) return;
-    if (earliest > Date.now()) {
-      if (manual && !issue?.automatic) return;
-      if (summaryTimerRef.current) clearTimeout(summaryTimerRef.current);
-      summaryTimerRef.current = setTimeout(() => void flush(), earliest - Date.now());
-      return;
-    }
-    const sessionId = aiSessionIdRef.current ??= createAiSessionId("live");
-    summaryBusyRef.current = sessionId;
-    nextSummaryAtRef.current = Date.now() + LIVE_SUMMARY_INTERVAL_MS;
-    const id = Date.now();
-    if (!pendingSummaryRef.current) {
-      const text = bufferTextRef.current.trim();
-      const cut = liveBatchLength(text);
-      pendingSummaryRef.current = { text: text.slice(0, cut), timestamp: latestStateRef.current.timer };
-      bufferTextRef.current = text.slice(cut).trimStart();
-    }
-    const batch = pendingSummaryRef.current;
-    if (manual) summaryFailuresRef.current = 0;
-    setSummaries(prev => [...prev, { id, content: "Đang tóm tắt…", isLoading: true, timestamp: batch.timestamp }]);
-    try {
-      const previous = liveContext(recentInsights.current);
-      const scope = extensionSessionId ? { kind: "extension" as const, id: extensionSessionId }
-        : { kind: "live" as const, id: liveSessionIdRef.current || "" };
-      const summary = await requestSegmentSummary(batch.text, sessionId, previous, scope);
-      if (aiSessionIdRef.current !== sessionId) return;
-      if (summary) recentInsights.current = [...recentInsights.current.slice(-2), summary];
-      pendingSummaryRef.current = null;
-      summaryIssueRef.current = null;
-      summaryFailuresRef.current = 0;
-      setSummaryIssue(null);
-      setSummaries(prev => summary ? prev.map(item => item.id === id ? { ...item, content: summary, isLoading: false } : item)
-        : prev.filter(item => item.id !== id));
-    } catch (error) {
-      if (aiSessionIdRef.current !== sessionId) return;
-      const failure = liveSummaryIssue(error, ++summaryFailuresRef.current);
-      summaryIssueRef.current = failure;
-      setSummaryIssue(failure);
-      setSummaries(prev => prev.filter(item => item.id !== id));
-    } finally {
-      if (summaryBusyRef.current === sessionId) summaryBusyRef.current = null;
-      if (aiSessionIdRef.current === sessionId && !captureCancelled.current && !saveInFlight.current
-        && (pendingSummaryRef.current || bufferTextRef.current.trim())) {
-        void flush();
+  const isInterimActiveRef = useRef(false);
+  const flushDeferredCountRef = useRef(0);
+
+  // 1. Hàm gọi API tóm tắt
+  const flushBuffer = useCallback(async (force: boolean = false) => {
+    if (!premiumRef.current) return;
+    const content = bufferTextRef.current.trim();
+    const minWords = force ? 2 : 10; // Giảm ngưỡng tối thiểu xuống 10 từ cho nhạy
+
+    if (wordCountRef.current < minWords) return;
+
+    if (!force && isInterimActiveRef.current) {
+      flushDeferredCountRef.current += 1;
+      // Force flush nếu đã defer quá 5 lần (10s)
+      if (flushDeferredCountRef.current > 5) {
+        flushDeferredCountRef.current = 0;
+      } else {
+        if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+        silenceTimerRef.current = setTimeout(() => flushBuffer(false), 2000);
+        return;
       }
     }
-  }, [extensionSessionId]);
+
+    flushDeferredCountRef.current = 0;
+
+    // UI Loading
+    const currentId = Date.now();
+    const currentTimer = latestStateRef.current.timer;
+    const previewText = content.length > 50 ? content.substring(0, 50) + "..." : content;
+    setSummaries(prev => [...prev, {
+      id: currentId,
+      content: `⏳ Đang xử lý: "${previewText}"`,
+      isLoading: true,
+      timestamp: currentTimer
+    }]);
+
+    // Reset Buffer
+    const textToProcess = content;
+    bufferTextRef.current = "";
+    wordCountRef.current = 0;
+
+    try {
+      const sessionId = aiSessionIdRef.current ??= createAiSessionId("live");
+      const prevSummary = latestStateRef.current.summaries
+        .filter(s => !s.isLoading && !s.failed)
+        .slice(-1)
+        .map(s => s.content)
+        .join("\n\n");
+      const summary = await requestSegmentSummary(textToProcess, sessionId, prevSummary, { kind: "live", id: liveSessionIdRef.current || "" });
+      if (aiSessionIdRef.current !== sessionId) return;
+      setSummaries(prev => prev.map(item =>
+        item.id === currentId
+          ? { ...item, content: summary || "Không có nội dung chính.", isLoading: false }
+          : item
+      ));
+    } catch (e) {
+      // Thay vì xóa mục loading, hiển thị thông báo lỗi để người dùng biết
+      setSummaries(prev => prev.map(item =>
+        item.id === currentId
+          ? { ...item, content: "❌ Lỗi xử lý tóm tắt. Vui lòng thử lại sau.", isLoading: false, failed: true }
+          : item
+      ));
+    }
+  }, []);
 
   const handleDeepgramFinal = useCallback(({ speaker, content }: { speaker: number; content: string }) => {
-    if (!premiumRef.current || !content.trim()) return;
-    const formattedLine = `Speaker ${speaker}: ${content.trim()}`;
-    const wasIdle = !bufferTextRef.current && !pendingSummaryRef.current;
+    if (!premiumRef.current) return;
+    const formattedLine = `Speaker ${speaker}: ${content}`;
     bufferTextRef.current += (bufferTextRef.current ? "\n" : "") + formattedLine;
-    // First speech starts the window. Later segments must not move its deadline.
-    if (wasIdle && (!nextSummaryAtRef.current || nextSummaryAtRef.current < Date.now())) {
-      nextSummaryAtRef.current = Date.now() + LIVE_SUMMARY_INTERVAL_MS;
+
+    const newWords = content.trim().split(/\s+/).length;
+    wordCountRef.current += newWords;
+
+    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+
+    // RULE 3: Tràn ly (>80 từ) -> Ép tóm tắt ngay
+    if (wordCountRef.current > 80) {
+      flushBuffer(true);
+      return;
     }
-    void flushBuffer();
+
+    // [TINH CHỈNH TIMEOUT] 
+    // - Đủ 30 từ -> Chờ 2s (Siêu nhanh)
+    // - Ít từ -> Chờ 3s (Nhanh hơn nhiều so với 10s cũ)
+    // Lý do: Nếu người ta đã ngắt lời 3s nghĩa là hết ý rồi, tóm tắt luôn đi.
+    const isLongText = wordCountRef.current >= 30;
+    const timeoutMs = isLongText ? 2000 : 3000;
+
+    silenceTimerRef.current = setTimeout(() => {
+      // Hết giờ chờ -> Gọi hàm flush
+      // Lưu ý: Trong flushBuffer đã có logic check isInterimActiveRef để hoãn nếu cần
+      flushBuffer();
+    }, timeoutMs);
   }, [flushBuffer]);
 
   const meetRecording = Boolean(extensionSessionId);
@@ -249,7 +271,10 @@ export default function LiveRecordingState({
   const resetTranscript = () => { localASR.resetTranscript(); remoteASR.resetTranscript(); };
 
 
-
+  useEffect(() => {
+    const hasInterim = interimContent && interimContent.trim().length > 0;
+    isInterimActiveRef.current = !!hasInterim;
+  }, [interimContent]);
 
   useEffect(() => {
     const handleVisibilityChange = async () => {
@@ -657,8 +682,6 @@ export default function LiveRecordingState({
   useEffect(() => {
     return () => {
       captureCancelled.current = true;
-      aiSessionIdRef.current = null;
-      if (summaryTimerRef.current) clearTimeout(summaryTimerRef.current);
       handeFullStop();
     }
   }, [handeFullStop])
@@ -680,17 +703,10 @@ export default function LiveRecordingState({
     });
     if (!isConfirmed) return;
     aiSessionIdRef.current = null;
-    summaryBusyRef.current = null;
-    pendingSummaryRef.current = null;
-    summaryIssueRef.current = null;
-    summaryFailuresRef.current = 0;
-    nextSummaryAtRef.current = 0;
-    if (summaryTimerRef.current) clearTimeout(summaryTimerRef.current);
-    setSummaryIssue(null);
     resetTranscript();
     setSummaries([]);
     bufferTextRef.current = "";
-    recentInsights.current = [];
+    wordCountRef.current = 0;
   }, [resetTranscript, confirm]);
 
   const handleSaveAndProcess = useCallback(async () => {
@@ -874,9 +890,6 @@ export default function LiveRecordingState({
           Chưa xác nhận được hạn mức. EzNoting vẫn đang ghi và sẽ tự thử lại.
         </p>
       )}
-
-      {summaryIssue && <LiveSummaryNotice issue={summaryIssue} isRecording={isRecording}
-        onRetry={() => void flushBuffer(true)} />}
 
       {/* BODY */}
       <div className="grid flex-1 grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)] gap-4 overflow-hidden p-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] md:grid-rows-[auto_minmax(0,1fr)] md:gap-6">

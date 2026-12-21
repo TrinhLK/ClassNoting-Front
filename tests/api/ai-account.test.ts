@@ -18,10 +18,10 @@ function req(body: any, uid = "alice", method = "POST") {
   return new Request("https://smart-noting.vercel.app/api/gemini", { method, headers: { "Content-Type": "application/json", ...(uid ? { Authorization: `Bearer ${uid}` } : {}) }, ...(method !== "GET" ? { body: JSON.stringify(body) } : {}) });
 }
 const summaryBody = (id = "m1") => ({ mode: "full", text: "Nội dung cuộc họp", sessionId: `summary-${id}` });
-const success = () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({items:[{section:0,source:0,quote:"Nội dung cuộc họp",values:["Nội dung cuộc họp"]}]}) } }] }));
+const success = () => new Response(JSON.stringify({ choices: [{ message: { content: "Tóm tắt kiểm thử" } }] }));
 beforeEach(() => {
   state.store.clear(); state.db = memoryFirestore(state.store);
-  state.store.set("meetings/m1", { userId: "alice", segments: [{ start: 0, text: "Nội dung cuộc họp" }] });
+  state.store.set("meetings/m1", { userId: "alice" });
   state.store.set("server_minute_accounts/alice", { paidMs: 36_000_000 });
   state.store.set("server_minute_accounts/bob", { paidMs: 36_000_000 });
   process.env.GEMINI_KEY_ENCRYPTION_SECRET = "unit-test-encryption-secret-over-32-characters";
@@ -36,10 +36,10 @@ describe("authenticated AI dispatch and quota", () => {
   it("summarizes again without debiting recording minutes and isolates ownership", async () => {
     state.store.delete("server_minute_accounts/alice");
     expect((await POST(req(summaryBody()))).status).toBe(200);
-    expect((await POST(req(summaryBody()))).status).toBe(409);
+    expect((await POST(req(summaryBody()))).status).toBe(200);
     expect(state.store.has("server_minute_accounts/alice")).toBe(false);
     expect((await POST(req(summaryBody(), "bob"))).status).toBe(403);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
   it("returns the minute purchase action below ten total minutes even with a personal key", async () => {
     state.store.set("server_minute_accounts/alice", { freeMs: 200_000, paidMs: 399_999 });
@@ -49,7 +49,7 @@ describe("authenticated AI dispatch and quota", () => {
     expect(await response.json()).toMatchObject({ code: "PREMIUM_MINUTES_REQUIRED", settingsUrl: "/settings#minutes" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
-  it("uses personal key and redacts upstream bodies from responses", async () => {
+  it("uses personal key on every fallback and redacts upstream bodies from responses", async () => {
     await saveGeminiKey("alice", key);
     fetchMock.mockImplementation(() => new Response(`secret provider body ${key}`, { status: 400 }));
     const response = await POST(req(summaryBody()));

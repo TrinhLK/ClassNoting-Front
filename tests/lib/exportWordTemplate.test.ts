@@ -21,8 +21,7 @@ it('uses the linked original file and current approved summary, then privately c
  const result=await exportWordTemplate(meeting);
  const z=await JSZip.loadAsync(await result.arrayBuffer());
  expect(await z.file('word/document.xml')!.async('string')).toContain('Chi');
- expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({mode:'docx_fill',wordPlanVersion:2,aiMeeting:{kind:'meeting',id:meeting.id}}),150000);
- expect(mocks.post.mock.calls[0][0]).not.toHaveProperty('text');
+ expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({mode:'docx_fill',wordPlanVersion:2,text:'Tên Chi',aiMeeting:{kind:'meeting',id:meeting.id}}),150000);
  expect(mocks.update).toHaveBeenCalledWith(meeting.id,expect.objectContaining({summaryDocx:expect.objectContaining({summaryHash:'hash:Tên Chi',templatePath:source.path})}));
 });
 it('reuses a valid export without another AI call but regenerates after the summary changes',async()=>{

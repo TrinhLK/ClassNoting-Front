@@ -11,8 +11,7 @@ export async function saveWordFile(file: Blob, name: string): Promise<WordSource
   return {path,name};
 }
 export async function loadWordFile(source:WordSource):Promise<Blob> {
-  const uid=auth.currentUser?.uid;
-  if(!uid || !source.path.startsWith(`users/${uid}/uploads/word/`) || !/^users\/[^/]+\/uploads\/word\/[\w-]+\.docx$/.test(source.path)) throw new Error("Không tìm thấy file Word gốc. Hãy tải lại mẫu Word.");
+  if(!/^users\/[^/]+\/uploads\/word\/[\w-]+\.docx$/.test(source.path)) throw new Error("Không tìm thấy file Word gốc. Hãy tải lại mẫu Word.");
   const url=await getDownloadURL(ref(storage,source.path));
   const response=await fetch(`/api/proxy-file?url=${encodeURIComponent(url)}`);
   if(!response.ok) throw new Error("Không tải được file Word gốc. Hãy thử lại.");

@@ -6,7 +6,7 @@ import { postGemini } from "@/app/lib/api";
 
 vi.mock("@/app/lib/api", () => ({ postGemini: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
-const props = { isOpen: true, onClose: vi.fn(), onClearContext: vi.fn(), contextCount: 1, meetingIds: ["test-meeting"] };
+const props = { isOpen: true, onClose: vi.fn(), onClearContext: vi.fn(), contextText: "Meeting", contextCount: 1 };
 const send = (text: string) => {
   const input = screen.getByPlaceholderText(/Nhập câu hỏi/);
   fireEvent.change(input, { target: { value: text } });

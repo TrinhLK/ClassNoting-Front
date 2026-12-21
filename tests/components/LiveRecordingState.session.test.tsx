@@ -52,8 +52,8 @@ it("live segments retain ID through listening transitions, rotating on clear and
   const props = { onFinish: vi.fn(), onBack: vi.fn() };
   const first = render(<LiveRecordingState {...props} />);
   const segment = async () => {
+    // More than 80 words flushes synchronously, without timers/media devices.
     await act(async () => transcription.onFinal({ speaker: 0, content: "word ".repeat(81) }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
   };
   await segment();
   await segment();
@@ -69,7 +69,6 @@ it("live segments retain ID through listening transitions, rotating on clear and
   await segment();
   const clearedId = vi.mocked(requestSegmentSummary).mock.calls[3][1];
   expect(clearedId).not.toBe(firstId);
-  expect(vi.mocked(requestSegmentSummary).mock.calls[3][2]).toBe("");
   first.unmount();
   render(<LiveRecordingState {...props} />);
   await segment();
@@ -172,53 +171,4 @@ it("records the extension stream directly and saves its final chunk under the sa
   expect(send).toHaveBeenCalledWith({ type: "saved", meetingId: "ext_session-a" });
   await act(async () => receive({ type: "finished", meetingId: "ext_session-a" }));
   expect(onFinish).toHaveBeenCalledWith("ext_session-a");
-});
-
-it("shows one summary outage notice and retries the same batch after cooldown", async () => {
-  vi.mocked(requestSegmentSummary).mockRejectedValueOnce(Object.assign(new Error("limit"), {
-    status: 429, code: "AI_USAGE_LIMIT", retryAt: Date.now() + 60_000,
-  }));
-  render(<LiveRecordingState onFinish={vi.fn()} onBack={vi.fn()} />);
-  await act(async () => transcription.onFinal({ speaker: 0, content: "bản đầu ".repeat(45) }));
-  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
-  expect(screen.getByText("EzNoting đang giới hạn số lượt tóm tắt.")).toBeInTheDocument();
-  await act(async () => transcription.onFinal({ speaker: 0, content: "bản mới ".repeat(45) }));
-  expect(requestSegmentSummary).toHaveBeenCalledTimes(1);
-  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
-  expect(requestSegmentSummary).toHaveBeenCalledTimes(2);
-  expect(vi.mocked(requestSegmentSummary).mock.calls[1][0]).toBe(vi.mocked(requestSegmentSummary).mock.calls[0][0]);
-  expect(screen.queryByText("EzNoting đang giới hạn số lượt tóm tắt.")).not.toBeInTheDocument();
-  await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
-  expect(vi.mocked(requestSegmentSummary).mock.calls[2][0]).toContain("bản mới");
-});
-
-it("stops automatic retries for a daily limit", async () => {
-  vi.mocked(requestSegmentSummary).mockRejectedValueOnce(Object.assign(new Error("daily"), {
-    status: 429, code: "AI_DAILY_LIMIT", retryAt: Date.now() + 3_600_000,
-  }));
-  render(<LiveRecordingState onFinish={vi.fn()} onBack={vi.fn()} />);
-  for (let index = 0; index < 3; index++) {
-    await act(async () => transcription.onFinal({ speaker: 0, content: "đang ghi ".repeat(50) }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
-  }
-  expect(requestSegmentSummary).toHaveBeenCalledTimes(1);
-  expect(screen.getByText(/Đã hết hạn mức AI trong ngày/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Thử lại tóm tắt" })).toBeDisabled();
-});
-
-it("flushes on time during continuous speech and retains context through a silent update", async () => {
-  vi.mocked(requestSegmentSummary).mockResolvedValueOnce("Đề xuất thứ sáu").mockResolvedValueOnce("");
-  render(<LiveRecordingState onFinish={vi.fn()} onBack={vi.fn()} />);
-  for (let i = 0; i < 6; i++) {
-    await act(async () => transcription.onFinal({ speaker: 0, content: "ý " + i }));
-    expect(requestSegmentSummary).not.toHaveBeenCalled();
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  }
-  expect(requestSegmentSummary).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(requestSegmentSummary).mock.calls[0][0]).toContain("ý 5");
-  for (const content of ["ừ", "Chốt thứ hai"]) {
-    await act(async () => transcription.onFinal({ speaker: 1, content }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
-  }
-  expect(vi.mocked(requestSegmentSummary).mock.calls[2][2]).toBe("Đề xuất thứ sáu");
 });

@@ -53,7 +53,7 @@ export default function MeetingDetailState({
   audioSrc: string,
   onBack: () => void,
   onEdit: () => void,
-  onSummarize?: (meeting: Meeting, template?: MeetingTemplate) => void,
+  onSummarize?: (meeting: Meeting, text: string, templateStructure?: string, wordTemplate?: MeetingTemplate) => void,
   sharedAttendance?: ParticipantSummary[];
   sharedPlayback?: SharedPlaybackControls;
   loadFullMeeting?: (meeting: Meeting) => Promise<Meeting>;
@@ -78,7 +78,7 @@ export default function MeetingDetailState({
     filteredSpeakerId, setFilteredSpeakerId,
     handleShare,
     handleSummarizeRequest,
-  } = useMeetingDetail(initialMeeting, onSummarize, onBack, toast);
+  } = useMeetingDetail(initialMeeting, onSummarize, onBack, toast, readFullMeeting);
 
   useEffect(() => {
     setHasReprocessBackup(getReprocessBackup(initialMeeting.id) !== null);

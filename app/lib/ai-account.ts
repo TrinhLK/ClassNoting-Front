@@ -7,7 +7,7 @@ import { aiQuotaStatus, effectiveAiQuota, FREE_MEETING_LIMIT, normalizeAiUsage }
 export { FREE_MEETING_LIMIT } from "./ai-quota";
 export const AI_SETTINGS_URL = "/settings#gemini";
 export class AiAccountError extends Error {
-  constructor(public code: string, message: string, public status = 400, public retryAt?: number) { super(message); }
+  constructor(public code: string, message: string, public status = 400) { super(message); }
 }
 
 // These top-level collections are denied to client SDKs by the deployed default-deny
@@ -125,7 +125,7 @@ export async function finishFreeMeeting(uid: string, meetingId: string, requestI
   });
 }
 
-export async function authorizeAiUsage(uid: string, scope: unknown, requireGemini = true) {
+export async function authorizeAiUsage(uid: string, scope: unknown) {
   try {
     await requirePremiumMinutes(uid);
   } catch (error) {
@@ -141,6 +141,6 @@ export async function authorizeAiUsage(uid: string, scope: unknown, requireGemin
   await Promise.all(scopes.map(item => canonicalAiMeeting(uid, item)));
   const personalKey = await getGeminiKey(uid);
   const apiKey = personalKey || process.env.GOOGLE_AI_API_KEY;
-  if (!apiKey && requireGemini) throw new AiAccountError("AI_CONFIG", "AI hệ thống chưa được cấu hình. Bạn có thể thêm Gemini API key riêng.", 503);
+  if (!apiKey) throw new AiAccountError("AI_CONFIG", "AI hệ thống chưa được cấu hình. Bạn có thể thêm Gemini API key riêng.", 503);
   return { apiKey, personal: !!personalKey };
 }

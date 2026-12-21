@@ -1,8 +1,5 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import { summaryTemplateVersion } from "../../lib/summary-template-spec";
-import type { MeetingTemplate } from "../../lib/templates";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import React, { useEffect, useState, useRef } from "react";
@@ -13,14 +10,11 @@ import { LiveSession } from "../../lib/db";
 import { getLocalReportTimeZone } from "../../lib/reports/report-time";
 import { Loader2, Radio, AlertCircle, AlignLeft, Sparkles } from "lucide-react";
 
-const TemplateManagerModal = dynamic(() => import("../../components/TemplateManagerModal"));
-
 export default function LiveViewerPage() {
   const { user } = useAuth();
   const { confirm, toast } = useGlobalUI();
   const [error, setError] = useState("");
   const [aiSettingsUrl, setAiSettingsUrl] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState(false);
   const [summarizing, setSummarizing] = useState(false);
   const [showInsights, setShowInsights] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -59,8 +53,7 @@ export default function LiveViewerPage() {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [id, user]);
 
-  const handleSummarize = async (template: MeetingTemplate) => {
-    setChoosing(false);
+  const handleSummarize = async () => {
     if (!user || session?.hostId !== user.uid || !session.canUsePremium || summarizing) return;
     setSummarizing(true);
     setAiSettingsUrl(null);
@@ -69,10 +62,7 @@ export default function LiveViewerPage() {
       const response = await fetch(`/api/live/${encodeURIComponent(id)}/summarize`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ timeZone: getLocalReportTimeZone(), summaryTemplate: {
-          id: template.id, custom: !!template.isCustom,
-          ...(template.isCustom ? { version: await summaryTemplateVersion(template) } : {}),
-        } }),
+        body: JSON.stringify({ timeZone: getLocalReportTimeZone() }),
       });
       const data = await response.json();
       if (!response.ok) { setAiSettingsUrl(data.settingsUrl === "/settings#minutes" ? data.settingsUrl : data.settingsUrl ? "/settings#gemini" : null); throw new Error(data.error || "Không thể tóm tắt phiên live."); }
@@ -211,16 +201,13 @@ export default function LiveViewerPage() {
           </div>
         </div>
 
-        {choosing && user?.uid === session.hostId && session.canUsePremium && (
-          <TemplateManagerModal isOpen onClose={() => setChoosing(false)} onSelectTemplate={handleSummarize} />
-        )}
         {/* RIGHT COLUMN: Summary */}
         <div className="md:w-1/3 bg-white rounded-2xl border shadow-sm flex flex-col min-h-0 overflow-hidden">
           <div className="p-4 border-b bg-indigo-50 flex items-center gap-2 shrink-0">
             <Sparkles className="w-5 h-5 text-indigo-600" />
             <span className="text-sm font-bold text-indigo-800 uppercase">Tóm tắt</span>
             {user?.uid === session.hostId && (
-              <button onClick={() => setChoosing(true)} disabled={!session.canUsePremium || summarizing || deleting || !session.segments?.some(s => s.text?.trim())}
+              <button onClick={handleSummarize} disabled={!session.canUsePremium || summarizing || deleting || !session.segments?.some(s => s.text?.trim())}
                 className="ml-auto text-sm text-indigo-700 border border-indigo-200 rounded px-2 py-1 disabled:opacity-50">
                 {summarizing ? "Đang tóm tắt…" : "Tóm tắt lại"}
               </button>
@@ -237,7 +224,7 @@ export default function LiveViewerPage() {
             {session.fullSummary && !showInsights ? (
               <div className="prose prose-sm max-w-none">
                 {session.status === "live" && <p className="text-xs text-slate-500">Bản tóm tắt gồm nội dung đến lần tóm tắt gần nhất.</p>}
-                <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{session.fullSummary}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{session.fullSummary}</ReactMarkdown>
               </div>
             ) : session.summary ? (
               <div className="prose prose-sm prose-slate max-w-none">

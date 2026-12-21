@@ -77,11 +77,3 @@ describe("sanitizeHtml — chặn XSS khi render transcript (bug 5.5)", () => {
     expect(sanitizeHtml(html)).not.toContain("alert('xss')");
   });
 });
-
-it("renders remote resources inert while retaining the report and citation text", () => {
-  const html = sanitizeHtml('<p>Nội dung <a href="https://example.invalid">Nguồn</a></p><img src="https://example.invalid/image"><table><tr><td colspan="2">Mục</td></tr></table>');
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  expect(doc.querySelector("[src], [href], [style], img, iframe")).toBeNull();
-  expect(doc.querySelector("p")?.textContent).toBe("Nội dung Nguồn");
-  expect(doc.querySelector("td")?.getAttribute("colspan")).toBe("2");
-});

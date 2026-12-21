@@ -22,7 +22,7 @@ describe("AI workflow IDs and wrappers", () => {
   it("all six client modes serialize the caller-owned ID", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ summary: "[]" })));
     vi.stubGlobal("fetch", fetchMock);
-    await requestSummary("summary-test", "operation-test");
+    await requestSummary("text", "summary-test");
     await requestSegmentSummary("text", "live-test", "previous");
     await requestFillPlaceholders(["NAME"], "docs-test");
     await requestDetectFill("text", "docs-test");
