@@ -3,6 +3,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Sparkles, Loader2 } from "lucide-react";
 import { requestSegmentSummary } from "@/app/lib/api";
+import { LinkGemini } from "@/app/components/Live/LVSummaryPanel";
+import { liveInsightError, liveRetryDelay, needsGeminiKey } from "@/app/lib/ai-errors";
 import { createAiSessionId } from "@/app/lib/ai-session";
 import type { ExtLiveSegment } from "@/app/lib/ext-sessions";
 
@@ -10,6 +12,8 @@ export interface InsightItem {
   id: number;
   content: string;
   isLoading: boolean;
+  failed?: boolean;
+  linkGemini?: boolean;
 }
 
 /**
@@ -33,6 +37,14 @@ export default function ExtLiveInsight({
   const bufferRef = useRef("");
   const aiSessionIdRef = useRef<string | null>(null);
   const busyRef = useRef(false);
+  // Failed text goes back into bufferRef; the timer sends it again even without new speech.
+  const failuresRef = useRef(0);
+  const retryDueRef = useRef(false);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    aiSessionIdRef.current = null;
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+  }, []);
   const endRef = useRef<HTMLDivElement>(null);
 
   const pending = useMemo(
@@ -41,7 +53,8 @@ export default function ExtLiveInsight({
   );
 
   useEffect(() => {
-    if (pending.length <= processedRef.current || busyRef.current) return;
+    const retry = retryDueRef.current && bufferRef.current !== "";
+    if (busyRef.current || (!retry && pending.length <= processedRef.current)) return;
     const fresh = pending.slice(processedRef.current);
     const words = fresh
       .map((s) => s.text)
@@ -49,23 +62,26 @@ export default function ExtLiveInsight({
       .split(/\s+/)
       .filter(Boolean).length;
     // Gom đủ ~40 từ mới thì tóm tắt 1 nhịp (tránh gọi API mỗi câu).
-    if (words < 40) return;
+    if (words < 40 && !retry) return;
+    retryDueRef.current = false;
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     processedRef.current = pending.length;
     const chunk = fresh.map((s) => `${s.speaker}: ${s.text}`.trim()).join("\n");
-    bufferRef.current += (bufferRef.current ? "\n" : "") + chunk;
+    bufferRef.current = [bufferRef.current, chunk].filter(Boolean).join("\n");
     const text = bufferRef.current;
     bufferRef.current = "";
     const id = Date.now();
     busyRef.current = true;
-    setInsights((prev) => [...prev, { id, content: "Đang tóm tắt...", isLoading: true }]);
+    setInsights((prev) => [...prev.filter((it) => !it.failed), { id, content: "Đang tóm tắt...", isLoading: true }]);
     const sessionId = aiSessionIdRef.current ??= createAiSessionId("live");
     const prevSummary = insights
-      .filter((s) => !s.isLoading)
+      .filter((s) => !s.isLoading && !s.failed)
       .slice(-1)
       .map((s) => s.content)
       .join("\n\n");
     requestSegmentSummary(text, sessionId, prevSummary, { kind: "extension", id: extensionSessionId })
       .then((summary) => {
+        failuresRef.current = 0;
         setInsights((prev) =>
           prev.map((it) =>
             it.id === id
@@ -75,9 +91,16 @@ export default function ExtLiveInsight({
         );
       })
       .catch((error) => {
+        if (aiSessionIdRef.current !== sessionId) return;
+        bufferRef.current = text;
+        failuresRef.current += 1;
+        retryTimerRef.current = setTimeout(() => {
+          retryDueRef.current = true;
+          setTick((t) => t + 1);
+        }, liveRetryDelay(failuresRef.current));
         setInsights((prev) =>
           prev.map((it) =>
-            it.id === id ? { ...it, content: error instanceof Error ? error.message : "Lỗi tóm tắt, sẽ thử lại ở nhịp sau.", isLoading: false } : it
+            it.id === id ? { ...it, content: liveInsightError(error), isLoading: false, failed: true, linkGemini: needsGeminiKey(error) } : it
           )
         );
       })
@@ -109,10 +132,11 @@ export default function ExtLiveInsight({
             {it.isLoading ? (
               <Loader2 className="w-4 h-4 text-indigo-400 animate-spin shrink-0 mt-0.5" />
             ) : (
-              <span className="mt-1.5 w-2 h-2 rounded-full bg-green-500 shrink-0" />
+              <span className={`mt-1.5 w-2 h-2 rounded-full ${it.failed ? "bg-amber-500" : "bg-green-500"} shrink-0`} />
             )}
             <p className={`text-sm leading-relaxed ${it.isLoading ? "text-slate-400 italic" : "text-slate-700"}`}>
               {it.content}
+              {it.linkGemini && <><br /><LinkGemini /></>}
             </p>
           </div>
         ))}

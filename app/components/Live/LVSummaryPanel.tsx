@@ -2,11 +2,23 @@
 import { useRef, useEffect } from "react";
 import { Sparkles } from "lucide-react";
 
+/** Opens in a new tab so the recording on this page keeps running. */
+export function LinkGemini() {
+  return (
+    <a href="/settings#gemini" target="_blank" rel="noopener" onClick={(e) => e.stopPropagation()}
+      className="mt-1 self-start text-sm font-semibold text-indigo-600 underline hover:text-indigo-800">
+      Liên kết Gemini API key
+    </a>
+  );
+}
+
 interface SummaryItem {
   id: number;
   content: string;
   isLoading: boolean;
   timestamp?: number;
+  failed?: boolean;
+  linkGemini?: boolean;
 }
 
 interface LVSummaryPanelProps {
@@ -36,7 +48,7 @@ export default function LVSummaryPanel({ summaries, onScrollToSegment, formatTim
               onClick={() => item.timestamp !== undefined && onScrollToSegment(item.timestamp)}
               className="flex gap-3 animate-in fade-in slide-in-from-bottom-2 duration-500 group cursor-pointer hover:bg-indigo-50/50 p-2 -mx-2 rounded-xl transition-colors"
             >
-              <div className="mt-1.5 w-2 h-2 rounded-full bg-green-500 shrink-0 group-hover:scale-125 transition-transform"></div>
+              <div className={`mt-1.5 w-2 h-2 rounded-full ${item.failed ? "bg-amber-500" : "bg-green-500"} shrink-0 group-hover:scale-125 transition-transform`}></div>
               <div className="flex flex-col gap-0.5">
                 {item.timestamp !== undefined && (
                   <span className="text-[10px] font-mono font-bold text-indigo-500 uppercase">
@@ -44,6 +56,7 @@ export default function LVSummaryPanel({ summaries, onScrollToSegment, formatTim
                   </span>
                 )}
                 <p className="text-slate-700 text-sm leading-relaxed text-justify">{item.content}</p>
+                {item.linkGemini && <LinkGemini />}
               </div>
             </div>
           ))}

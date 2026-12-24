@@ -2,6 +2,7 @@
 import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { storage, auth } from "./firebase";
 import { parseAiJson } from "./json-parser";
+import { needsGeminiKey } from "./ai-errors";
 import { isValidAiSessionId } from "./ai-session";
 import { getLocalReportTimeZone } from "./reports/report-time";
 async function transcriptionRequest(body?: Record<string, unknown>, jobId?: string) {
@@ -37,6 +38,15 @@ interface SendTaskEmailResult {
  */
 export type AiMeetingScope = { kind: "meeting" | "live" | "extension"; id: string };
 
+// Live insights retry on their own, so do not raise the same toast every few seconds.
+let lastLiveNotice = 0;
+function shouldNotify(mode: unknown) {
+  if (mode !== "segment") return true;
+  if (Date.now() - lastLiveNotice < 300_000) return false;
+  lastLiveNotice = Date.now();
+  return true;
+}
+
 export async function postGemini(body: Record<string, unknown> & { sessionId: string }, timeoutMs = 420_000, signal?: AbortSignal): Promise<any> {
   if (!isValidAiSessionId(body.sessionId)) throw new Error("Invalid or missing sessionId");
   const controller = new AbortController();
@@ -70,12 +80,13 @@ export async function postGemini(body: Record<string, unknown> & { sessionId: st
       const err = new Error(data.error || `HTTP ${response.status}`);
       (err as any).status = response.status;
       (err as any).code = data.code;
-      if (data.settingsUrl && ["PERSONAL_AI_ERROR", "PREMIUM_MINUTES_REQUIRED", "AI_CONFIG"].includes(data.code) && typeof window !== "undefined") {
+      if (data.settingsUrl && (data.code === "PREMIUM_MINUTES_REQUIRED" || needsGeminiKey(data)) && typeof window !== "undefined" && shouldNotify(body.mode)) {
         const { toast } = await import("sonner");
         const needsMinutes = data.code === "PREMIUM_MINUTES_REQUIRED";
         toast.error(data.error, { id: "ai-account", action: {
-          label: needsMinutes ? "Xem số dư phút" : "Thiết lập Gemini",
-          onClick: () => window.location.assign(needsMinutes ? "/settings#minutes" : "/settings#gemini"),
+          label: needsMinutes ? "Xem số dư phút" : "Liên kết Gemini",
+          // A new tab keeps a recording in this one running.
+          onClick: () => { window.open(needsMinutes ? "/settings#minutes" : "/settings#gemini", "_blank", "noopener"); },
         } });
       }
       throw err;

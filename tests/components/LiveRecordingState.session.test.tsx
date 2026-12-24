@@ -172,3 +172,27 @@ it("records the extension stream directly and saves its final chunk under the sa
   await act(async () => receive({ type: "finished", meetingId: "ext_session-a" }));
   expect(onFinish).toHaveBeenCalledWith("ext_session-a");
 });
+
+it("sends a failed live insight again on a timer, and together with new speech", async () => {
+  const say = (text: string) => act(async () => transcription.onFinal({ speaker: 0, content: `${text} `.repeat(81) }));
+  const sent = () => vi.mocked(requestSegmentSummary).mock.calls.map(call => call[0]);
+  vi.mocked(requestSegmentSummary).mockRejectedValue(new Error("down"));
+  const view = render(<LiveRecordingState onFinish={vi.fn()} onBack={vi.fn()} />);
+  await say("first");
+  expect(sent()).toHaveLength(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(sent()).toHaveLength(2);
+  expect(sent()[1]).toBe(sent()[0]);
+  vi.mocked(requestSegmentSummary).mockResolvedValue("Summary");
+  await say("second");
+  expect(sent()[2]).toContain("first");
+  expect(sent()[2]).toContain("second");
+  await act(async () => { await vi.advanceTimersByTimeAsync(600_000); });
+  expect(sent()).toHaveLength(3);
+
+  vi.mocked(requestSegmentSummary).mockRejectedValue(new Error("down"));
+  await say("third");
+  view.unmount();
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(sent()).toHaveLength(4);
+});

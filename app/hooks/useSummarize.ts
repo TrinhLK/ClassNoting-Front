@@ -11,6 +11,7 @@ import type { MinuteBalance } from "../lib/minute-plan";
 import { PREMIUM_REQUIRED } from "../lib/minute-plan";
 import { saveClientSummaryFailure } from "../lib/meeting-issues-client";
 import { minuteRequest } from "../lib/minute-client";
+import { isBalanceEmpty, needsGeminiKey } from "../lib/ai-errors";
 import { deleteFieldValue } from "../lib/utils/firestore";
 import { beginSummaryJob, endSummaryJob, getSummaryJob, type SummaryJob } from "../lib/summary-jobs";
 import { markSummaryCancelled, readSummaryOwner } from "../lib/summary-cancel";
@@ -183,10 +184,12 @@ export function useSummarize(onRefresh?: () => void) {
       } else {
         userMessage = `Lỗi tóm tắt: ${error.message}`;
       }
-      toast.error(userMessage);
+      // postGemini already showed this reason with a button to link a Gemini key.
+      if (!needsGeminiKey(error)) toast.error(userMessage);
       // Ghi lỗi vào thông báo của cuộc họp (chuông thông báo + báo lỗi cho admin).
       if (user) {
         const code = error.name === "AbortError" || error.name === "TimeoutError" ? "SUMMARY_TIMEOUT"
+          : isBalanceEmpty(error) ? error.code as "AI_BALANCE_EMPTY" | "PERSONAL_AI_BALANCE_EMPTY"
           : error.status === 429 ? "AI_USAGE_LIMIT"
           : error instanceof TypeError || (typeof navigator !== "undefined" && !navigator.onLine) ? "SUMMARY_NETWORK_ERROR"
           : "SUMMARY_START_FAILED";

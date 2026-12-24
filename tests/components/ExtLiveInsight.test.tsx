@@ -57,3 +57,23 @@ it("nhịp sau chỉ tóm tắt phần câu mới (không lặp)", async () => {
   expect(secondText).toContain("mới");
   expect(secondText.split(/\s+/).length).toBeLessThan(60);
 });
+
+it("hết số dư: hướng dẫn liên kết key và tự tóm tắt lại đoạn bị lỗi", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(requestSegmentSummary).mockRejectedValueOnce(
+      Object.assign(new Error("Số dư Gemini đã hết."), { code: "AI_BALANCE_EMPTY", status: 402 }));
+    render(<ExtLiveInsight extensionSessionId="ext-test" segments={[seg("s1", longText(45))]} />);
+    await act(async () => {});
+    expect(screen.getByText(/Số dư Gemini đã hết/)).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Liên kết Gemini API key" });
+    expect(link).toHaveAttribute("href", "/settings#gemini");
+    expect(link).toHaveAttribute("target", "_blank");
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    const calls = vi.mocked(requestSegmentSummary).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[1][0]).toBe(calls[0][0]);
+    expect(screen.getByText("Ý chính cuộc họp")).toBeTruthy();
+    expect(screen.queryByText(/Số dư Gemini đã hết/)).toBeNull();
+  } finally { vi.useRealTimers(); }
+});

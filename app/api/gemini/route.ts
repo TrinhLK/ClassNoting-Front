@@ -11,6 +11,7 @@ import { parseAiJson } from "@/app/lib/json-parser";
 import { isValidAiSessionId } from "@/app/lib/ai-session";
 import { verifyExtensionAuth } from "@/app/lib/extension-auth";
 import { authorizeAiUsage, AiAccountError, AI_SETTINGS_URL } from "@/app/lib/ai-account";
+import { PERSONAL_BALANCE_EMPTY, SYSTEM_BALANCE_EMPTY } from "@/app/lib/ai-errors";
 import { meetingReportTime, resolveReportTimeZone } from "@/app/lib/reports/report-time";
 
 export const maxDuration = 300;
@@ -149,6 +150,8 @@ async function generateWithFallback(prompt: string, models: string[], mode: stri
     } catch (error) {
       lastError = error;
       if (signal?.aborted) break;
+      // 402: the billing account has no credit left, so every model would refuse too.
+      if ((error as {status?:number}).status === 402) break;
       if (mode === 'docx_fill' && [401,403].includes((error as {status?:number}).status||0)) break;
       const fallback = models[index + 1];
       if (fallback) {
@@ -597,6 +600,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: error.message, code: error.code, settingsUrl: error.code === "PREMIUM_MINUTES_REQUIRED" ? "/settings#minutes" : AI_SETTINGS_URL }, { status: error.status });
     }
     const personal = access?.personal;
+    if (error?.status === 402) {
+      return NextResponse.json({
+        error: personal ? PERSONAL_BALANCE_EMPTY : SYSTEM_BALANCE_EMPTY,
+        code: personal ? "PERSONAL_AI_BALANCE_EMPTY" : "AI_BALANCE_EMPTY", settingsUrl: AI_SETTINGS_URL,
+      }, { status: 402 });
+    }
     const status = personal && [400, 401, 403, 429].includes(error.status) ? 422 : 503;
     const errorMessage = personal && status === 422
       ? "Gemini API key riêng không hợp lệ, chưa có quyền dùng model hoặc hết hạn mức. Hãy kiểm tra key và project trong Thiết lập tài khoản. Hệ thống không chuyển sang key dùng chung."

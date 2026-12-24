@@ -18,6 +18,7 @@ import { MEETING_STATUS } from "../lib/constants";
 import { createAiSessionId } from "../lib/ai-session";
 import { useRecordingAllowance } from "../hooks/useRecordingAllowance";
 import { LOW_BALANCE_MS, PREMIUM_REQUIRED } from "../lib/minute-plan";
+import { liveInsightError, liveRetryDelay, needsGeminiKey } from "../lib/ai-errors";
 import { saveExtensionRecording } from "../lib/extension-recording-client";
 import { useExtensionRecorder } from "../hooks/useExtensionRecorder";
 
@@ -26,6 +27,7 @@ type SummaryItem = {
   content: string;
   isLoading: boolean;
   failed?: boolean;
+  linkGemini?: boolean;
   timestamp?: number;
 };
 
@@ -152,6 +154,74 @@ export default function LiveRecordingState({
   const isInterimActiveRef = useRef(false);
   const flushDeferredCountRef = useRef(0);
 
+  // Transcript whose live insight failed. It is sent again with the next one or on a timer.
+  const failedInsightRef = useRef<{ text: string; timestamp: number } | null>(null);
+  const insightFailuresRef = useRef(0);
+  const insightRetryRef = useRef<NodeJS.Timeout | null>(null);
+  const resetInsightRetry = useCallback(() => {
+    if (insightRetryRef.current) clearTimeout(insightRetryRef.current);
+    insightRetryRef.current = null;
+    failedInsightRef.current = null;
+    insightFailuresRef.current = 0;
+  }, []);
+  // Dropping the session ID also stops a request still in flight from scheduling a retry.
+  useEffect(() => () => { aiSessionIdRef.current = null; resetInsightRetry(); }, [resetInsightRetry]);
+
+  const summarizeSegment = useCallback(async (content: string, currentTimer: number) => {
+    const failed = failedInsightRef.current;
+    failedInsightRef.current = null;
+    if (insightRetryRef.current) clearTimeout(insightRetryRef.current);
+    insightRetryRef.current = null;
+    const textToProcess = [failed?.text, content].filter(Boolean).join("\n");
+    if (!textToProcess) return;
+    const timestamp = failed?.timestamp ?? currentTimer;
+
+    // UI Loading. A retried segment replaces its failed row.
+    const currentId = Date.now();
+    const previewText = textToProcess.length > 50 ? textToProcess.substring(0, 50) + "..." : textToProcess;
+    setSummaries(prev => [...prev.filter(item => !item.failed), {
+      id: currentId,
+      content: `⏳ Đang xử lý: "${previewText}"`,
+      isLoading: true,
+      timestamp
+    }]);
+
+    const sessionId = aiSessionIdRef.current ??= createAiSessionId("live");
+    try {
+      const prevSummary = latestStateRef.current.summaries
+        .filter(s => !s.isLoading && !s.failed)
+        .slice(-1)
+        .map(s => s.content)
+        .join("\n\n");
+      const summary = await requestSegmentSummary(textToProcess, sessionId, prevSummary, { kind: "live", id: liveSessionIdRef.current || "" });
+      if (aiSessionIdRef.current !== sessionId) return;
+      insightFailuresRef.current = 0;
+      setSummaries(prev => prev.map(item =>
+        item.id === currentId
+          ? { ...item, content: summary || "Không có nội dung chính.", isLoading: false }
+          : item
+      ));
+    } catch (e) {
+      if (aiSessionIdRef.current !== sessionId) return;
+      // Another segment may have failed while this one was running: keep both, oldest first.
+      const other = failedInsightRef.current as { text: string; timestamp: number } | null;
+      const parts = [{ text: textToProcess, timestamp }, ...(other ? [other] : [])].sort((x, y) => x.timestamp - y.timestamp);
+      failedInsightRef.current = { text: parts.map(part => part.text).join("\n"), timestamp: parts[0].timestamp };
+      insightFailuresRef.current += 1;
+      setSummaries(prev => prev.filter(item => !item.failed).map(item =>
+        item.id === currentId
+          ? { ...item, content: liveInsightError(e), timestamp: parts[0].timestamp, isLoading: false, failed: true, linkGemini: needsGeminiKey(e) }
+          : item
+      ));
+      if (insightRetryRef.current) clearTimeout(insightRetryRef.current);
+      insightRetryRef.current = setTimeout(() => {
+        if (!saveInFlight.current && !recordingSaved.current) void retryInsightRef.current();
+      }, liveRetryDelay(insightFailuresRef.current));
+    }
+  }, []);
+  const retryInsightRef = useRef(async () => {});
+  retryInsightRef.current = () => summarizeSegment("", latestStateRef.current.timer);
+
   // 1. Hàm gọi API tóm tắt
   const flushBuffer = useCallback(async (force: boolean = false) => {
     if (!premiumRef.current) return;
@@ -174,45 +244,11 @@ export default function LiveRecordingState({
 
     flushDeferredCountRef.current = 0;
 
-    // UI Loading
-    const currentId = Date.now();
     const currentTimer = latestStateRef.current.timer;
-    const previewText = content.length > 50 ? content.substring(0, 50) + "..." : content;
-    setSummaries(prev => [...prev, {
-      id: currentId,
-      content: `⏳ Đang xử lý: "${previewText}"`,
-      isLoading: true,
-      timestamp: currentTimer
-    }]);
-
-    // Reset Buffer
-    const textToProcess = content;
     bufferTextRef.current = "";
     wordCountRef.current = 0;
-
-    try {
-      const sessionId = aiSessionIdRef.current ??= createAiSessionId("live");
-      const prevSummary = latestStateRef.current.summaries
-        .filter(s => !s.isLoading && !s.failed)
-        .slice(-1)
-        .map(s => s.content)
-        .join("\n\n");
-      const summary = await requestSegmentSummary(textToProcess, sessionId, prevSummary, { kind: "live", id: liveSessionIdRef.current || "" });
-      if (aiSessionIdRef.current !== sessionId) return;
-      setSummaries(prev => prev.map(item =>
-        item.id === currentId
-          ? { ...item, content: summary || "Không có nội dung chính.", isLoading: false }
-          : item
-      ));
-    } catch (e) {
-      // Thay vì xóa mục loading, hiển thị thông báo lỗi để người dùng biết
-      setSummaries(prev => prev.map(item =>
-        item.id === currentId
-          ? { ...item, content: "❌ Lỗi xử lý tóm tắt. Vui lòng thử lại sau.", isLoading: false, failed: true }
-          : item
-      ));
-    }
-  }, []);
+    await summarizeSegment(content, currentTimer);
+  }, [summarizeSegment]);
 
   const handleDeepgramFinal = useCallback(({ speaker, content }: { speaker: number; content: string }) => {
     if (!premiumRef.current) return;
@@ -703,11 +739,12 @@ export default function LiveRecordingState({
     });
     if (!isConfirmed) return;
     aiSessionIdRef.current = null;
+    resetInsightRetry();
     resetTranscript();
     setSummaries([]);
     bufferTextRef.current = "";
     wordCountRef.current = 0;
-  }, [resetTranscript, confirm]);
+  }, [resetTranscript, resetInsightRetry, confirm]);
 
   const handleSaveAndProcess = useCallback(async () => {
     if (!user) {

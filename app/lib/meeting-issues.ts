@@ -1,3 +1,5 @@
+import { PERSONAL_BALANCE_EMPTY, SYSTEM_BALANCE_EMPTY } from "./ai-errors";
+
 export const meetingActions = {
   full: "Tóm tắt cuộc họp",
   docx_fill: "Xuất biên bản Word",
@@ -41,6 +43,8 @@ export const issueIdPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export const clientSummaryErrors = {
   SUMMARY_NETWORK_ERROR: "Trình duyệt không kết nối được với máy chủ để lấy kết quả tóm tắt. Mở lại cuộc họp để kiểm tra kết quả trước khi thử lại.",
   AI_USAGE_LIMIT: "Đã đạt giới hạn gửi yêu cầu AI. Hãy chờ một phút rồi thử lại.",
+  AI_BALANCE_EMPTY: SYSTEM_BALANCE_EMPTY,
+  PERSONAL_AI_BALANCE_EMPTY: PERSONAL_BALANCE_EMPTY,
   SUMMARY_TIMEOUT: "Trình duyệt đã chờ quá lâu để nhận kết quả. Mở lại cuộc họp để kiểm tra kết quả trước khi thử lại.",
   SUMMARY_DRAFT_SYNC_FAILED: "Bản nháp chưa được đồng bộ đầy đủ. Hãy kiểm tra bản nháp trên thiết bị đang dùng rồi thử lại.",
   SUMMARY_START_FAILED: "Không thể bắt đầu tóm tắt. Hãy thử lại hoặc gửi báo lỗi từ cuộc họp.",
@@ -82,6 +86,8 @@ const guidance: Record<string, Guidance> = {
   AI_CONFIG: usePersonalKey,
   AI_SYSTEM_PAUSED: usePersonalKey,
   AI_KEY_REQUIRED: { text: "Thêm Gemini API key riêng trong Thiết lập tài khoản để tiếp tục xử lý cuộc họp mới.", link: geminiSettings },
+  AI_BALANCE_EMPTY: { text: "Liên kết Gemini API key của bạn trong Thiết lập tài khoản, sau đó mở lại cuộc họp và bấm Tóm tắt lại.", link: geminiSettings },
+  PERSONAL_AI_BALANCE_EMPTY: { text: "Nạp thêm số dư cho key trong Google AI Studio hoặc đổi key khác, sau đó tóm tắt lại.", link: geminiSettings },
   PERSONAL_AI_ERROR: verifyKey,
   PREMIUM_MINUTES_REQUIRED: { text: "Kiểm tra số dư và quyền sử dụng tính năng trong Thiết lập tài khoản.", link: { href: "/settings#minutes", label: "Xem số dư phút" } },
   AI_INPUT_TOO_LARGE: { text: "Rút gọn nội dung gửi hoặc chia cuộc họp thành các phần nhỏ hơn rồi thử lại." },
