@@ -164,6 +164,13 @@ describe("POST /api/gemini — retry + validate (bug unknown, test logic mới)"
     expect(prompt).toContain("FILE WORD GỐC");expect(prompt).toContain("**chữ đậm**");expect(prompt).toContain("Không dùng HTML");
   });
 
+  it.each([["segment", "low"], ["full", undefined]])("sends reasoning effort for %s mode: %s", async (mode, effort) => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: "Ý chính" } }] }) });
+    const res = await POST(makeRequest({ mode, text: "Nội dung cuộc họp" }));
+    expect(res.status).toBe(200);
+    for (const [, init] of fetchMock.mock.calls) expect(JSON.parse(init.body).reasoning_effort).toBe(effort);
+  });
+
   it("rejects oversized or duplicate Word slots before invoking the model", async () => {
     const res=await POST(makeRequest({mode:"docx_fill",text:"Report",wordSlots:[{id:"p0",text:"A"},{id:"p0",text:"B"}]}));
     expect(res.status).toBe(400);expect(fetchMock).not.toHaveBeenCalled();

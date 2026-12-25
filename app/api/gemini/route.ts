@@ -75,6 +75,8 @@ async function generateWithRetry(prompt: string, model: string, mode: string, se
           messages: [{ role: "user", content: prompt }],
           max_tokens: signal && mode === "speaker_names" ? 4096 : 32768,
           ...(mode === 'docx_fill' ? {reasoning_effort:'low',response_format:WORD_PLAN_RESPONSE_FORMAT} : {}),
+          // Live insights run about 120 times per recorded hour: less thinking is ~4x cheaper and twice as fast.
+          ...(mode === "segment" ? { reasoning_effort: "low" } : {}),
         }),
       });
       logDiagnostic("headers", diagnostic, { ...metadata, status: response.status, headersMs: performance.now() - startedAt });
