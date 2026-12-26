@@ -164,9 +164,20 @@ describe("POST /api/gemini — retry + validate (bug unknown, test logic mới)"
     expect(prompt).toContain("FILE WORD GỐC");expect(prompt).toContain("**chữ đậm**");expect(prompt).toContain("Không dùng HTML");
   });
 
-  it.each([["segment", "low"], ["full", undefined]])("sends reasoning effort for %s mode: %s", async (mode, effort) => {
+  it("gives live insights the notes so far and only the end of the previous speech", async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: "- Ý mới" } }] }) });
+    const previousText = ["dau-doan", ...Array(60).fill("tu")].join(" ");
+    await POST(makeRequest({ mode: "segment", text: "Lời vừa nói", previousSummary: "- Ý cũ", previousText }));
+    const prompt = JSON.parse(fetchMock.mock.calls[0][1].body).messages[0].content;
+    expect(prompt).toContain("ĐÃ GHI:\n- Ý cũ");
+    expect(prompt).toContain("LỜI MỚI:\nLời vừa nói");
+    expect(prompt).toContain("tu tu");
+    expect(prompt).not.toContain("dau-doan");
+  });
+
+  it.each([["segment", "low"], ["full", "low"], ["qa", undefined]])("sends reasoning effort for %s mode: %s", async (mode, effort) => {
     fetchMock.mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: "Ý chính" } }] }) });
-    const res = await POST(makeRequest({ mode, text: "Nội dung cuộc họp" }));
+    const res = await POST(makeRequest({ mode, text: "Nội dung cuộc họp", question: "Ai nói?" }));
     expect(res.status).toBe(200);
     for (const [, init] of fetchMock.mock.calls) expect(JSON.parse(init.body).reasoning_effort).toBe(effort);
   });
@@ -266,7 +277,7 @@ describe("POST /api/gemini — retry + validate (bug unknown, test logic mới)"
     expect(res.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls.map(([, opts]) => JSON.parse(opts.body).model)).toEqual([
-      "gemini-3.7-flash",
+      "gemini-3.8-flash",
       "gemini-3.6-flash",
     ]);
     await expect(res.json()).resolves.toMatchObject({ summary: "Fallback OK" });
@@ -283,7 +294,7 @@ describe("POST /api/gemini — retry + validate (bug unknown, test logic mới)"
 
     const [, opts] = fetchMock.mock.calls[0];
     const body = JSON.parse(opts.body);
-    expect(body.model).toBe("gemini-3.7-flash");
+    expect(body.model).toBe("gemini-3.8-flash");
     expect(body.max_tokens).toBe(32768);
     const headers = opts.headers;
     expect(headers.Authorization).toBe("Bearer test-gemini-key");
@@ -398,7 +409,7 @@ describe("POST /api/gemini — retry + validate (bug unknown, test logic mới)"
     const [, opts] = fetchMock.mock.calls[0];
     const body = JSON.parse(opts.body);
     const prompt: string = body.messages[0].content;
-    expect(prompt).toContain('Dòng "Thời gian:" trong template');
+    expect(prompt).toContain('Dòng "Thời gian:" trong mẫu');
     expect(prompt).toContain("BẮT BUỘC thay bằng đúng chuỗi thời gian đã chuẩn bị");
     expect(prompt).toContain("KHÔNG giữ nguyên giá trị ví dụ/placeholder");
   });

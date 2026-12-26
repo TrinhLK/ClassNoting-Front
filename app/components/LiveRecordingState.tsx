@@ -3,7 +3,7 @@ import { speakersFromSegments } from "../lib/realtime-protocol";
 
 import React, { useCallback, useMemo, useState, useEffect, useRef } from "react";
 import { Sparkles, AlignLeft, AlertCircle, Users } from "lucide-react";
-import { requestSegmentSummary, uploadAudioToFirebase, postGemini } from "../lib/api";
+import { NO_INSIGHT, requestSegmentSummary, uploadAudioToFirebase, postGemini } from "../lib/api";
 import { saveMeeting, updateLiveSession, endLiveSession } from "../lib/db";
 import { useAuth } from "../context/AuthContext";
 import useLocalTranscription from "../hooks/useLocalTranscription";
@@ -157,11 +157,14 @@ export default function LiveRecordingState({
   // Transcript whose live insight failed. It is sent again with the next one or on a timer.
   const failedInsightRef = useRef<{ text: string; timestamp: number } | null>(null);
   const insightFailuresRef = useRef(0);
+  // Speech just before the next segment, so the model can follow a sentence cut in two.
+  const lastSegmentRef = useRef("");
   const insightRetryRef = useRef<NodeJS.Timeout | null>(null);
   const resetInsightRetry = useCallback(() => {
     if (insightRetryRef.current) clearTimeout(insightRetryRef.current);
     insightRetryRef.current = null;
     failedInsightRef.current = null;
+    lastSegmentRef.current = "";
     insightFailuresRef.current = 0;
   }, []);
   // Dropping the session ID also stops a request still in flight from scheduling a retry.
@@ -189,16 +192,17 @@ export default function LiveRecordingState({
     const sessionId = aiSessionIdRef.current ??= createAiSessionId("live");
     try {
       const prevSummary = latestStateRef.current.summaries
-        .filter(s => !s.isLoading && !s.failed)
-        .slice(-1)
+        .filter(s => !s.isLoading && !s.failed && s.content !== NO_INSIGHT)
+        .slice(-2)
         .map(s => s.content)
-        .join("\n\n");
-      const summary = await requestSegmentSummary(textToProcess, sessionId, prevSummary, { kind: "live", id: liveSessionIdRef.current || "" });
+        .join("\n");
+      const summary = await requestSegmentSummary(textToProcess, sessionId, prevSummary, { kind: "live", id: liveSessionIdRef.current || "" }, lastSegmentRef.current);
       if (aiSessionIdRef.current !== sessionId) return;
+      lastSegmentRef.current = textToProcess;
       insightFailuresRef.current = 0;
       setSummaries(prev => prev.map(item =>
         item.id === currentId
-          ? { ...item, content: summary || "Không có nội dung chính.", isLoading: false }
+          ? { ...item, content: summary || NO_INSIGHT, isLoading: false }
           : item
       ));
     } catch (e) {

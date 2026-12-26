@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Sparkles, Loader2 } from "lucide-react";
-import { requestSegmentSummary } from "@/app/lib/api";
+import { NO_INSIGHT, requestSegmentSummary } from "@/app/lib/api";
 import { LinkGemini } from "@/app/components/Live/LVSummaryPanel";
 import { liveInsightError, liveRetryDelay, needsGeminiKey } from "@/app/lib/ai-errors";
 import { createAiSessionId } from "@/app/lib/ai-session";
@@ -35,6 +35,7 @@ export default function ExtLiveInsight({
   const [tick, setTick] = useState(0);
   const processedRef = useRef(0);
   const bufferRef = useRef("");
+  const lastTextRef = useRef("");
   const aiSessionIdRef = useRef<string | null>(null);
   const busyRef = useRef(false);
   // Failed text goes back into bufferRef; the timer sends it again even without new speech.
@@ -75,17 +76,18 @@ export default function ExtLiveInsight({
     setInsights((prev) => [...prev.filter((it) => !it.failed), { id, content: "Đang tóm tắt...", isLoading: true }]);
     const sessionId = aiSessionIdRef.current ??= createAiSessionId("live");
     const prevSummary = insights
-      .filter((s) => !s.isLoading && !s.failed)
-      .slice(-1)
+      .filter((s) => !s.isLoading && !s.failed && s.content !== NO_INSIGHT)
+      .slice(-2)
       .map((s) => s.content)
-      .join("\n\n");
-    requestSegmentSummary(text, sessionId, prevSummary, { kind: "extension", id: extensionSessionId })
+      .join("\n");
+    requestSegmentSummary(text, sessionId, prevSummary, { kind: "extension", id: extensionSessionId }, lastTextRef.current)
       .then((summary) => {
+        lastTextRef.current = text;
         failuresRef.current = 0;
         setInsights((prev) =>
           prev.map((it) =>
             it.id === id
-              ? { ...it, content: summary || "Không có nội dung chính.", isLoading: false }
+              ? { ...it, content: summary || NO_INSIGHT, isLoading: false }
               : it
           )
         );

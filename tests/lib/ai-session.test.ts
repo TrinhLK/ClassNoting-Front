@@ -33,6 +33,11 @@ describe("AI workflow IDs and wrappers", () => {
     expect(bodies[0].timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
   });
 
+  it("treats a dash from the model as a segment with nothing new", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ summary: "-" }))));
+    await expect(requestSegmentSummary("text", "live-test")).resolves.toBe("");
+  });
+
   it("rejects an invalid client ID without dispatching", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

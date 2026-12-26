@@ -186,8 +186,12 @@ export const startTranscriptionJob = async (
 
 // --- HÀM 2: TÓM TẮT NHANH (Text -> Summary) ---
 // [SỬA] Dùng Gemini (Next.js API) để trả kết quả NGAY LẬP TỨC
-export const requestSegmentSummary = async (text: string, sessionId: string, previousSummary: string = "", aiMeeting?: AiMeetingScope): Promise<string> => {
-  const data = await postGemini({ text, previousSummary, sessionId, aiMeeting, mode: "segment" });
+export const NO_INSIGHT = "Không có nội dung chính.";
+
+export const requestSegmentSummary = async (text: string, sessionId: string, previousSummary: string = "", aiMeeting?: AiMeetingScope, previousText: string = ""): Promise<string> => {
+  const data = await postGemini({ text, previousSummary, previousText, sessionId, aiMeeting, mode: "segment" });
+  // "-" means the segment held nothing new.
+  if (typeof data.summary === "string" && data.summary.trim() === "-") return "";
   if (typeof data.summary === "string" && data.summary.trim()) return data.summary;
   throw new Error("AI chưa trả nội dung tóm tắt. Vui lòng thử lại.");
 };

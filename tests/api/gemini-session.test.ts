@@ -11,7 +11,7 @@ import { POST } from "@/app/api/gemini/route";
 vi.mock("@/app/lib/rate-limit", () => ({ checkRateLimit: () => ({ allowed: true }) }));
 
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-const PRIMARY = "gemini-3.7-flash";
+const primary = (mode: string) => mode === "segment" || mode === "full" ? "gemini-3.8-flash" : "gemini-3.7-flash";
 const FALLBACK = "gemini-3.6-flash";
 
 vi.mock("@/app/lib/extension-auth", () => ({ verifyExtensionAuth: async () => ({ uid: "test-user" }) }));
@@ -49,7 +49,7 @@ describe("provider request contract", () => {
       const payload = JSON.parse(options.body);
       expect(payload).not.toHaveProperty("sessionId");
       expect(payload).not.toHaveProperty("reasoning");
-      expect(payload.model).toBe(PRIMARY);
+      expect(payload.model).toBe(primary(mode));
       expect(payload.max_tokens).toBe(32768);
       expect(Array.isArray(payload.messages)).toBe(true);
     }
@@ -64,9 +64,9 @@ describe("provider request contract", () => {
     await vi.runAllTimersAsync();
     expect((await pending).status).toBe(200);
     expect(fetchMock.mock.calls.map(([, options]) => JSON.parse(options.body).model)).toEqual([
-      PRIMARY, PRIMARY, PRIMARY, FALLBACK,
+      primary(mode), primary(mode), primary(mode), FALLBACK,
     ]);
-    expect(logs().find(log => log.event === "pipeline_start").models).toEqual([PRIMARY, FALLBACK]);
+    expect(logs().find(log => log.event === "pipeline_start").models).toEqual([primary(mode), FALLBACK]);
     expect(fetchMock.mock.calls.every(([, options]) => options.headers.Authorization === "Bearer test-gemini-key")).toBe(true);
     expect(fetchMock.mock.calls.every(([, options]) => !("sessionId" in JSON.parse(options.body)))).toBe(true);
     expect(logs().at(-1)).toMatchObject({ event: "pipeline_complete", outcome: "success", requestedModel: FALLBACK });
@@ -80,7 +80,7 @@ describe("provider request contract", () => {
     await vi.runAllTimersAsync();
     expect((await pending).status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(fetchMock.mock.calls.every(([, options]) => JSON.parse(options.body).model === PRIMARY)).toBe(true);
+    expect(fetchMock.mock.calls.every(([, options]) => JSON.parse(options.body).model === primary("qa"))).toBe(true);
     expect(fetchMock.mock.calls.every(([, options]) => !("sessionId" in JSON.parse(options.body)))).toBe(true);
   });
 
@@ -99,7 +99,7 @@ describe("provider request contract", () => {
     expect((await POST(makeRequest(body("full", sessionId)))).status).toBe(200);
     const payload = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(payload).not.toHaveProperty("sessionId");
-    expect(payload.model).toBe(PRIMARY);
+    expect(payload.model).toBe(primary("full"));
   });
 });
 
@@ -133,7 +133,7 @@ describe("provider diagnostics", () => {
       const events = logs().filter(log => log.requestId === start.requestId);
       expect(events.every(log => log.mode === mode)).toBe(true);
       expect(events.map(log => log.event)).toEqual(["pipeline_start", "attempt_start", "headers", "body_complete", "attempt_success", "pipeline_complete"]);
-      expect(events[2]).toMatchObject({ requestedModel: PRIMARY, attempt: 1, status: 200, headersMs: expect.any(Number) });
+      expect(events[2]).toMatchObject({ requestedModel: primary(mode), attempt: 1, status: 200, headersMs: expect.any(Number) });
       expect(events[3].durationMs).toEqual(expect.any(Number));
       expect(events[4]).toMatchObject({ returnedModel: "actual-provider-model", usage: {
         prompt_tokens: 12, completion_tokens: 8, total_tokens: 20, reasoning_tokens: 3,

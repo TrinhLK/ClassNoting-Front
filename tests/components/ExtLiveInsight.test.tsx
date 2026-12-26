@@ -5,7 +5,7 @@ import ExtLiveInsight from "@/app/components/Meeting/ExtLiveInsight";
 import { requestSegmentSummary } from "@/app/lib/api";
 import type { ExtLiveSegment } from "@/app/lib/ext-sessions";
 
-vi.mock("@/app/lib/api", () => ({ requestSegmentSummary: vi.fn() }));
+vi.mock("@/app/lib/api", () => ({ NO_INSIGHT: "Không có nội dung chính.", requestSegmentSummary: vi.fn() }));
 
 const seg = (id: string, text: string, speaker = "Trình Lê Khánh"): ExtLiveSegment => ({
   id,

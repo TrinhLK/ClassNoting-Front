@@ -19,7 +19,7 @@ vi.mock("@/app/hooks/useLocalTranscription", () => ({ default: (callback: (event
     connectionError: transcription.connectionError, startListening: transcription.start, stopListening: vi.fn(), resetTranscript: vi.fn(), retryConnection: transcription.retry };
 } }));
 vi.mock("@/app/hooks/useRecordingAllowance", () => ({ useRecordingAllowance: () => ({ allowance: { unlimited: true, canUsePremium: true }, start: vi.fn(), stop: recording.release }) }));
-vi.mock("@/app/lib/api", () => ({ requestSegmentSummary: vi.fn(), uploadAudioToFirebase: vi.fn(), postGemini: vi.fn() }));
+vi.mock("@/app/lib/api", () => ({ NO_INSIGHT: "Không có nội dung chính.", requestSegmentSummary: vi.fn(), uploadAudioToFirebase: vi.fn(), postGemini: vi.fn() }));
 vi.mock("@/app/context/AuthContext", () => ({ useAuth: () => ({ user: recording.user }) }));
 vi.mock("@/app/lib/db", () => ({ saveMeeting: vi.fn(), updateLiveSession: vi.fn(), endLiveSession: vi.fn() }));
 vi.mock("@/app/context/GlobalUIProvider", () => ({ useGlobalUI: () => ({
