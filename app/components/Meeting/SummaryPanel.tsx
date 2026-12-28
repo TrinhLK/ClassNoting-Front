@@ -9,6 +9,7 @@ import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { sanitizeHtml } from "@/app/lib/sanitizeHtml";
 import { normalizeMinuteMarkdown, stripEvidenceReferences, stripLiveSummaryFailures } from "@/app/lib/text";
+import { parseTimestamp, replaceTimestamps, splitTimestamps } from "@/app/lib/transcript-jump";
 import {
   Sparkles, FileText, AlignLeft, Edit3, Check
 } from "lucide-react";
@@ -39,21 +40,16 @@ export default function SummaryPanel({
 
   const formatHtmlSummary = (html: string) => {
     if (!html) return "";
-    return html.replace(/\[(\d{1,2}):(\d{2})\]/g, (match, mins, secs) => {
-      const totalSecs = parseInt(mins) * 60 + parseInt(secs);
+    return replaceTimestamps(html, (match, totalSecs) => {
       return `<span role="button" class="timestamp-btn inline-block cursor-pointer select-none px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-600 font-mono text-[11px] font-bold border border-indigo-100 shadow-sm mx-0.5 hover:bg-indigo-100 transition-colors" data-time="${totalSecs}">${match}</span>`;
     });
   };
 
   const renderTextWithTimestamps = (text: string) => {
     if (typeof text !== "string") return text;
-    const parts = text.split(/(\[\d{1,2}:\d{2}\])/g);
-    return parts.map((part, i) => {
-      const match = part.match(/\[(\d{1,2}):(\d{2})\]/);
-      if (match) {
-        const mins = parseInt(match[1]);
-        const secs = parseInt(match[2]);
-        const totalSecs = mins * 60 + secs;
+    return splitTimestamps(text).map((part, i) => {
+      const totalSecs = parseTimestamp(part);
+      if (totalSecs !== null) {
         return (
           <span
             key={i}
@@ -100,7 +96,7 @@ export default function SummaryPanel({
     em: ({ children }) => <em className="italic">{handleChildren(children)}</em>,
     code: ({ children }) => {
       const text = typeof children === "string" ? children : "";
-      if (/^\[\d{1,2}:\d{2}\]$/.test(text.trim())) {
+      if (parseTimestamp(text.trim()) !== null) {
         return <>{renderTextWithTimestamps(text)}</>;
       }
       return <code className="font-mono text-[12px] text-slate-700 bg-slate-100 px-1 py-0.5 rounded">{children}</code>;

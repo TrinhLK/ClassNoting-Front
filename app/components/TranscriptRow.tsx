@@ -5,6 +5,8 @@ import { ChevronDown, Play, Pause, ArrowUpToLine, Plus, Edit2 } from "lucide-rea
 import type { Segment, Speaker } from "../lib/db";
 import type { Word } from "../lib/mockData";
 
+const WORD_HIGHLIGHT = "bg-green-200 text-black font-semibold shadow-sm ring-1 ring-green-300";
+
 interface TranscriptRowProps {
   segment: Segment;
   speaker: Speaker;
@@ -12,6 +14,8 @@ interface TranscriptRowProps {
   isActive: boolean;
   isAudioPlaying: boolean;
   activeWordIndex: number;
+  /** Word a clicked summary timestamp points at; -1 when the jump landed on another row. */
+  jumpWordIndex?: number;
   onTogglePlay: () => void;
   onSeek: (time: number) => void;
   onTextChange: (id: string, text: string) => void;
@@ -25,11 +29,14 @@ interface TranscriptRowProps {
 
 function TranscriptRow({
   segment, speaker, allSpeakers, isActive,
-  isAudioPlaying, activeWordIndex, onTogglePlay,
+  isAudioPlaying, activeWordIndex, jumpWordIndex, onTogglePlay,
   onSeek, onTextChange, onSpeakerChange, onSplit, onMerge,
   onAddRow, onTimeChange, onRenameSpeaker
 }: TranscriptRowProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // After a jump only the target word stands out, so no row is painted as active.
+  const showActive = isActive && jumpWordIndex === undefined;
+  const isJumpRow = jumpWordIndex !== undefined && jumpWordIndex >= 0;
 
   // State nội bộ để quản lý việc sửa thời gian
   const [timeStr, setTimeStr] = useState("");
@@ -53,6 +60,7 @@ function TranscriptRow({
 
     // BACKWARD COMPATIBILITY & EDIT FALLBACK
     if (!segment.words || segment.words.length === 0 || isEdited) {
+      const firstWord = isJumpRow ? segment.text.match(/^\s*\S+/)?.[0] ?? "" : "";
       return (
         <p
           className="text-slate-800 leading-relaxed text-sm md:text-base smart-copy-text"
@@ -60,7 +68,8 @@ function TranscriptRow({
           data-speaker={speaker.name}
           data-timestamp={formatTime(segment.start)}
         >
-          {segment.text}
+          {firstWord && <span aria-current="location" className={`rounded ${WORD_HIGHLIGHT}`}>{firstWord}</span>}
+          {segment.text.slice(firstWord.length)}
         </p>
       );
     }
@@ -72,19 +81,21 @@ function TranscriptRow({
         data-timestamp={formatTime(segment.start)}
       >
         {segment.words.map((w: Word, idx: number) => {
-          const isHighlight = activeWordIndex >= 0 && idx === activeWordIndex;
+          const isJumpWord = isJumpRow && idx === jumpWordIndex;
+          const isHighlight = isJumpWord || (activeWordIndex >= 0 && idx === activeWordIndex);
 
           return (
             <React.Fragment key={idx}>
               <span
                 className={`transition-all duration-150 rounded px-0.5 inline-block
                   ${isHighlight
-                    ? "bg-green-200 text-black font-semibold  shadow-sm ring-1 ring-green-300"
+                    ? WORD_HIGHLIGHT
                     : "hover:bg-slate-100"
                   }
                 `}
                 title={`${w.start.toFixed(2)}s`}
                 data-word-start={w.start}
+                aria-current={isJumpWord ? "location" : undefined}
               >
                 {w.word}
               </span>{" "}
@@ -157,7 +168,7 @@ function TranscriptRow({
   };
 
   return (
-    <div className={`group flex min-w-0 gap-2 transition-all sm:gap-4 duration-300 ${isActive ? "opacity-100" : "opacity-80 hover:opacity-100"}`}>
+    <div data-segment-id={segment.id} className={`group flex min-w-0 gap-2 transition-all sm:gap-4 duration-300 ${showActive ? "opacity-100" : "opacity-80 hover:opacity-100"}`}>
 
       {/* 1. Cột Thời Gian & Nút Play */}
       <div className="flex w-11 shrink-0 flex-col items-end gap-2 pt-1 sm:w-16">
@@ -165,7 +176,7 @@ function TranscriptRow({
         <div className="relative group/time">
           <input
             className={`text-xs font-mono text-right bg-transparent border-b border-transparent focus:border-indigo-500 outline-none w-11 sm:w-14
-                      ${isActive ? "text-indigo-600 font-bold" : "text-slate-400"}
+                      ${showActive ? "text-indigo-600 font-bold" : "text-slate-400"}
                   `}
             value={timeStr}
             onChange={(e) => setTimeStr(e.target.value)}
@@ -181,7 +192,7 @@ function TranscriptRow({
         <button
           onClick={handlePlayClick}
           className={`w-6 h-6 rounded-full flex items-center justify-center transition-all 
-            ${isActive
+            ${showActive
               ? "bg-indigo-600 text-white shadow-md scale-110"
               : "bg-slate-100 text-slate-400 opacity-0 group-hover:opacity-100 hover:bg-indigo-100 hover:text-indigo-600"
             }`}
@@ -198,7 +209,7 @@ function TranscriptRow({
       {/* 2. Cột Nội Dung */}
       <div
         className={`min-w-0 flex-1 p-2.5 sm:p-4 rounded-xl border transition-all relative group/content
-            ${isActive ? "bg-indigo-50 border-indigo-200 shadow-sm" : "bg-white border-transparent hover:border-slate-200"}
+            ${showActive ? "bg-indigo-50 border-indigo-200 shadow-sm" : "bg-white border-transparent hover:border-slate-200"}
         `}
         // Double click để vào chế độ sửa nhanh
         onDoubleClick={() => setIsEditing(true)}

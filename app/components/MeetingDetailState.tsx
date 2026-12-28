@@ -32,6 +32,7 @@ import { summarizeParticipants, type ParticipantSummary } from "../lib/reports/p
 import Modal from "./ui/Modal";
 import Button from "./ui/Button";
 import { SHARED_TRANSCRIPT_WINDOW } from "../lib/shared-playback";
+import { findTranscriptTarget } from "../lib/transcript-jump";
 import type { SharedPlaybackControls } from "../hooks/useSharedPlayback";
 import { useSummaryJob, withSummaryJob } from "../lib/summary-jobs";
 import { isSummaryRunning } from "../lib/summary-progress";
@@ -142,7 +143,7 @@ export default function MeetingDetailState({
   const {
     audioRef, isPlaying, currentTime, duration, playbackRate,
     setCurrentTime, setDuration,
-    togglePlay, seekTo, skipTime, togglePlaybackRate, formatTime,
+    togglePlay, seekTo, togglePlaybackRate, formatTime,
   } = useAudioPlayer(meeting.duration || 0);
 
   const { exportParticipants, exportTxt, exportDocx, exportPdf, downloadAudio } = useExport(meeting, toast, audioSrc, readFullMeeting);
@@ -189,6 +190,46 @@ export default function MeetingDetailState({
     if (sharedPlayback?.page !== undefined) contentPane.current?.scrollTo({ top: 0 });
   }, [sharedPlayback?.page, activeTab]);
 
+  // Summary timestamp the user clicked. Its page may still be loading, so the target is
+  // resolved here and the effect below scrolls to it once, when the word is on screen.
+  const [jump, setJump] = useState<{ time: number; highlight: boolean } | null>(null);
+  const pendingJump = useRef(false);
+  const jumpReady = !!jump && (!sharedPlayback
+    || (sharedPlayback.page === pageForTime(jump.time) && sharedPlayback.transcript?.status === "ready"));
+  const jumpTarget = jumpReady ? findTranscriptTarget(segments, jump.time) : null;
+  const jumpHighlighted = !!jumpTarget && !!jump?.highlight && !isPlaying;
+
+  useEffect(() => {
+    if (!jumpTarget || !pendingJump.current) return;
+    if (filteredSpeakerId && jumpTarget.segment.speakerId !== filteredSpeakerId) {
+      setFilteredSpeakerId(null);
+      return;
+    }
+    const pane = contentPane.current;
+    const row = pane?.querySelector(`[data-segment-id="${CSS.escape(jumpTarget.segment.id)}"]`);
+    if (!pane || !row) return;
+    pendingJump.current = false;
+    // Edited rows have no per-word elements; aim at the row instead.
+    const target = (row.querySelectorAll("[data-word-start]")[jumpTarget.wordIndex] ?? row).getBoundingClientRect();
+    const view = pane.getBoundingClientRect();
+    pane.scrollTo({ top: pane.scrollTop + target.top - view.top - Math.max(0, view.height - target.height) / 2 });
+  });
+
+  function clearJumpHighlight() {
+    setJump(current => current && { ...current, highlight: false });
+  }
+
+  function togglePlayback() {
+    clearJumpHighlight();
+    togglePlay();
+  }
+
+  function seekByUser(time: number) {
+    pendingJump.current = false;
+    setJump(null);
+    seekInTranscript(time);
+  }
+
   function selectTab(tab: MeetingTab) {
     setActiveTab(tab);
     if (tab === "chat") sharedPlayback?.loadChat();
@@ -203,8 +244,9 @@ export default function MeetingDetailState({
 
   function seekInTranscript(time: number) {
     seekTo(time);
-    if (!sharedPlayback) return;
+    // Audio that has not loaded yet reports no time change, so move the slider here.
     setCurrentTime(time);
+    if (!sharedPlayback) return;
     const page = pageForTime(time);
     lastPlaybackPage.current = page;
     sharedPlayback.selectPage(page);
@@ -252,8 +294,11 @@ export default function MeetingDetailState({
   };
 
   function handleScrollToSegment(time: number) {
+    // Keep the play state: paused audio stays paused, playing audio goes on from the new time.
+    pendingJump.current = true;
+    setJump({ time, highlight: true });
     seekInTranscript(time);
-    if (sharedPlayback) selectTab("transcript");
+    selectTab("transcript");
   }
 
   return (
@@ -467,8 +512,9 @@ export default function MeetingDetailState({
                       isActive={isActive}
                       isAudioPlaying={isPlaying}
                       activeWordIndex={getActiveWordIndex(seg)}
-                      onTogglePlay={togglePlay}
-                      onSeek={seekInTranscript}
+                      jumpWordIndex={!jumpHighlighted ? undefined : jumpTarget?.segment.id === seg.id ? jumpTarget.wordIndex : -1}
+                      onTogglePlay={togglePlayback}
+                      onSeek={seekByUser}
                       onTextChange={() => {}}
                       onRenameSpeaker={isReadOnly || locked ? undefined : async (id, name) => {
                         try {
@@ -514,10 +560,10 @@ export default function MeetingDetailState({
         currentTime={currentTime}
         duration={duration}
         playbackRate={playbackRate}
-        onTogglePlay={togglePlay}
-        onSkip={seconds => sharedPlayback ? seekInTranscript(Math.max(0, currentTime + seconds)) : skipTime(seconds)}
+        onTogglePlay={togglePlayback}
+        onSkip={seconds => seekByUser(Math.max(0, currentTime + seconds))}
         onRateChange={togglePlaybackRate}
-        onSeek={seekInTranscript}
+        onSeek={seekByUser}
         onTimeUpdate={updatePlaybackTime}
         onLoadedMetadata={() => {
           if (audioRef.current && Number.isFinite(audioRef.current.duration)) {
