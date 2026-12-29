@@ -19,7 +19,10 @@ export default function ExtensionBridge() {
     let cancelled = false;
     const push = async () => {
       try {
-        const idToken = await user.getIdToken();
+        // The extension cannot refresh this token, so never hand it one that is about to expire.
+        const current = await user.getIdTokenResult();
+        const expiresSoon = Date.parse(current.expirationTime) - Date.now() < 15 * 60 * 1000;
+        const idToken = expiresSoon ? await user.getIdToken(true) : current.token;
         if (cancelled) return;
         await Promise.all(EXTENSION_IDS.map(id => messageExtension(id, {
           type: "CLASSNOTING_AUTH",
@@ -35,7 +38,7 @@ export default function ExtensionBridge() {
 
     push();
     // Refresh định kỳ (ID token hạn ~1h) để extension luôn có token sống.
-    const timer = setInterval(push, 50 * 60 * 1000);
+    const timer = setInterval(push, 10 * 60 * 1000);
     // Đẩy lại khi tab focus / có mạng: vá khoảng trống khi extension được
     // cài-reload sau khi web đã load (lần push lúc mount đã rơi vào khoảng không).
     window.addEventListener("focus", push);

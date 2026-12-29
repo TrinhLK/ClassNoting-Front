@@ -816,7 +816,8 @@ export default function LiveRecordingState({
       setNeedsPlayback(false);
       await finalChunk;
 
-      await draftWriteRef.current;
+      // The local draft is written first; a live sync stuck on a lost connection must not block saving.
+      await Promise.race([draftWriteRef.current, new Promise(resolve => setTimeout(resolve, 5000))]);
       let audioBlob: Blob;
       try {
         const { getDraftFull } = await import("../lib/indexedDB");

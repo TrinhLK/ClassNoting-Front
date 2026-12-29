@@ -255,7 +255,7 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
           showActionMsg((REASONS[res.reason] || REASONS.error) + extra, true);
         } else if (res && res.ok) {
           showActionMsg(
-            "Đang mở trang ghi âm…",
+            res.waitingForWeb ? "Đang mở EzNoting. Nếu được hỏi, hãy đăng nhập; ghi âm sẽ tự bắt đầu." : "Đang mở trang ghi âm…",
             false
           );
         }
@@ -299,7 +299,8 @@ import { DEFAULT_APP_ORIGIN, getAllowedAppOrigin } from "./app-origin.js";
             showActionMsg(
               (res.meetingId
                 ? `Đã kết thúc. Biên bản: /meeting/${res.meetingId} (mở từ dashboard).`
-                : "Đã kết thúc phiên ghi.") + formatCounts(res.counts),
+                : "Đã kết thúc phiên ghi.") + formatCounts(res.counts)
+                + (res.eventsPending ? " Một số chat hoặc điểm danh cuối chưa đồng bộ được." : ""),
               false
             );
           }

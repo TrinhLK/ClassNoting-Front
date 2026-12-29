@@ -146,3 +146,10 @@ Không tự bật phụ đề. Đọc chỉ báo mức âm lượng trên ô Mee
 - Lưu danh sách tài khoản và nhịp quan sát có mặt mỗi 5 giây từ lúc bắt đầu ghi.
 - Trong biên bản trên web, chọn Tải xuống → Người tham gia (.xlsx): tổng hợp, thời gian có mặt, tin nhắn, phát biểu.
 - Thời gian là tổng khoảng quan sát liên tục, không phải lịch sử điểm danh chính thức của Google Meet. Mở danh sách người tham gia giúp tăng độ phủ khi các ô bị ẩn. Khoảng mất quan sát không được cộng; biên bản cũ ghi Không có dữ liệu. ID đổi khi vào lại và người trùng tên không tự gộp.
+
+## 0.7.0: bắt đầu và kết xuất không cần thao tác trên web
+
+- **Bắt đầu tab này** khi extension chưa có đăng nhập (ví dụ vừa khởi động lại Chrome) hoặc token hết hạn: extension mở web, chờ `ExtensionBridge` gửi token (hoặc người dùng đăng nhập trong 10 phút), rồi tự mở `/live` ngay trong trang đó và ghi đúng tab Meet đã chọn. Đóng trang web là hủy yêu cầu.
+- **Kết thúc & kết xuất** luôn dừng và lưu bản ghi trên web, kể cả khi chat/điểm danh cuối không gửi được; popup sẽ báo phần chưa đồng bộ.
+- Phiên đã bị máy chủ đóng (404/409) không còn chặn việc dừng; lần bắt đầu sau tạo phiên mới.
+- Web gửi token còn hạn ít nhất 15 phút, kiểm tra lại mỗi 10 phút, nên cuộc họp dài hơn 1 giờ không mất đăng nhập. Phần này cũng có tác dụng với bản 0.6.0.

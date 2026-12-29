@@ -43,21 +43,24 @@ function setupRecorder() {
       : { ok: true, meetingId: 'ext_session-a' },
   }));
   const createTab = vi.fn(async (_options: { url: string }) => ({ id: 42 }));
+  const updateTab = vi.fn(async (_id: number, _options: { url?: string }) => ({ id: 42 }));
   const getMediaStreamId = vi.fn(async () => 'tab-stream');
-  const store = { idToken: 'test-token', liveTabs: [] };
+  const external = { addListener: vi.fn() };
+  const store: Record<string, unknown> = { idToken: 'test-token', liveTabs: [] };
   vm.runInNewContext(
     origin + code.replace(/^import .*;$/gm, ''),
     {
       URL, URLSearchParams, TextEncoder, crypto, fetch, setTimeout, clearTimeout, setInterval: vi.fn(),
       chrome: {
-        runtime: { id: 'a'.repeat(32), getManifest: () => ({ version: '0.6.0' }),
-          onMessage: messages, onMessageExternal: { addListener: vi.fn() }, onConnectExternal: connections },
+        runtime: { id: 'a'.repeat(32), getManifest: () => ({ version: '0.7.0' }),
+          onMessage: messages, onMessageExternal: external, onConnectExternal: connections },
         storage: {
           sync: { get: async () => ({ autoStart: true, consent: true }) },
-          session: { get: async () => store, set: async (data: object) => Object.assign(store, data) },
+          session: { get: async () => store, set: async (data: object) => Object.assign(store, data),
+            remove: async (keys: string[]) => { for (const key of keys) delete store[key]; } },
         },
         tabs: {
-          create: createTab, update: vi.fn(async () => ({ id: 42 })),
+          create: createTab, update: updateTab,
           get: async (id: number) => id === 9 ? { id, url: 'https://meet.google.com/abc-defg-hij' } : { id },
           sendMessage: vi.fn(async () => ({ ok: true })),
           onRemoved: { addListener: vi.fn() }, onUpdated: { addListener: vi.fn() },
@@ -86,7 +89,10 @@ function setupRecorder() {
     fromRecorder({ type: 'hello', sessionId: 'session-a', launch: launchUrl.searchParams.get('recorderLaunch') });
     return { postMessage, fromRecorder, launchUrl };
   };
-  return { send, connect, fetch, createTab, getMediaStreamId };
+  const fromWeb = (request: object) => new Promise((resolve) => {
+    external.addListener.mock.calls[0][0](request, {}, resolve);
+  });
+  return { send, connect, fetch, createTab, updateTab, getMediaStreamId, fromWeb, store };
 }
 
 it('starts the selected Meet tab only after a manual click and the linked recorder is ready', async () => {
@@ -140,4 +146,42 @@ it('acknowledges Stop from either tab only after the linked recorder saves, and 
   await expect(duplicate).resolves.toEqual({ ok: true, meetingId: 'ext_session-a' });
   expect(recorder.postMessage).toHaveBeenCalledWith({ type: 'finished', meetingId: 'ext_session-a' });
   expect(fetch.mock.calls.map(([url]) => url)).not.toContain('https://noting.io.vn/api/extension/end');
+});
+
+it('opens the web app without a login, then records the chosen Meet tab in that page once the login arrives', async () => {
+  const { send, fromWeb, createTab, updateTab, store } = setupRecorder();
+  delete store.idToken;
+  await expect(send({ type: 'CN_MANUAL_START', tabId: 9 })).resolves.toEqual({ ok: true, waitingForWeb: true });
+  expect(createTab).toHaveBeenCalledOnce();
+  expect(updateTab).toHaveBeenLastCalledWith(42, { url: 'https://noting.io.vn/', active: true });
+
+  await fromWeb({ type: 'CLASSNOTING_AUTH', idToken: 'new-token', uid: 'user' });
+  await vi.waitFor(() => expect(updateTab).toHaveBeenCalledTimes(2));
+  const [tabId, options] = updateTab.mock.calls[1];
+  expect(tabId).toBe(42);
+  expect(options.url).toMatch(/^https:\/\/noting\.io\.vn\/live\?extensionSessionId=session-a&capture=tab&/);
+  expect(createTab).toHaveBeenCalledOnce();
+
+  // A later token refresh must not start another recording.
+  await fromWeb({ type: 'CLASSNOTING_AUTH', idToken: 'newer-token', uid: 'user' });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(updateTab).toHaveBeenCalledTimes(2);
+});
+
+it('stops and saves the web recording even when the last chat cannot be sent', async () => {
+  const { send, connect, fetch } = setupRecorder();
+  await send({ type: 'CN_MANUAL_START', tabId: 9 });
+  const recorder = connect();
+  await vi.waitFor(() => expect(recorder.postMessage).toHaveBeenCalledWith({ type: 'connected' }));
+  recorder.fromRecorder({ type: 'ready' });
+  await vi.waitFor(() => expect(recorder.postMessage).toHaveBeenCalledWith({ type: 'capture', streamId: 'tab-stream' }));
+  recorder.fromRecorder({ type: 'started' });
+  fetch.mockImplementation(async () => ({ ok: false, status: 401, json: async () => ({}) }) as never);
+  await send({ type: 'CN_EVENTS', sessionId: 'session-a', events: [{ kind: 'chat', messages: [{ text: 'last comment' }] }] },
+    { tab: { id: 9 } });
+
+  const ended = send({ type: 'CN_MANUAL_END', tabId: 9 });
+  await vi.waitFor(() => expect(recorder.postMessage).toHaveBeenCalledWith({ type: 'stop' }), 4000);
+  recorder.fromRecorder({ type: 'saved', meetingId: 'ext_session-a' });
+  await expect(ended).resolves.toEqual({ ok: true, meetingId: 'ext_session-a', eventsPending: true });
 });

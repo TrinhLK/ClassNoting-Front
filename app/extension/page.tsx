@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 const steps = [
   { title: "Cài và ghim EzNoting", body: "Dùng Google Chrome trên máy tính. Khi bản phát hành đã có trên Chrome Web Store, chọn Thêm vào Chrome. Mở menu Tiện ích (biểu tượng mảnh ghép), tìm EzNoting và bấm ghim để dễ mở trong cuộc họp." },
   { title: "Kết nối tài khoản EzNoting", body: "Đăng nhập EzNoting trong cùng profile Chrome đã cài extension, sau đó tải lại trang này. Bấm Kiểm tra kết nối ở phía trên; trạng thái Đã kết nối tài khoản xác nhận web đã chuyển đăng nhập sang extension. Tài khoản lưu biên bản là tài khoản đăng nhập EzNoting, có thể khác tài khoản tham gia Meet." },
-  { title: "Mở Meet và bắt đầu ghi", body: "Mở danh sách người tham gia và khung chat trong Google Meet. Bấm biểu tượng EzNoting rồi chọn Bắt đầu tab này. Từ phiên bản 0.6.0, EzNoting tự mở trang ghi âm và thu âm thanh của tab Meet bạn đang dùng." },
+  { title: "Mở Meet và bắt đầu ghi", body: "Mở danh sách người tham gia và khung chat trong Google Meet. Bấm biểu tượng EzNoting rồi chọn Bắt đầu tab này. Từ phiên bản 0.6.0, EzNoting tự mở trang ghi âm và thu âm thanh của tab Meet bạn đang dùng. Từ phiên bản 0.7.0, nếu extension chưa có đăng nhập, EzNoting tự mở web để lấy đăng nhập rồi bắt đầu ghi, không cần bấm lại." },
   { title: "Xem live và lưu biên bản", body: "STT realtime chạy trên trang ghi âm EzNoting. Extension đồng bộ người tham gia và chat trong phiên. Khi xong, bấm Kết thúc & kết xuất trong extension hoặc Dừng & Lưu trên web. Audio, transcript và dữ liệu người tham gia được lưu vào cùng một biên bản." },
 ];
 const faqs = [
