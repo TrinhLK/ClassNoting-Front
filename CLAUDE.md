@@ -21,7 +21,7 @@
 | ASR offline (file) | RunPod Serverless `handler.py` (prod), FastAPI `main.py` (dev), Zipformer + Pyannote/diarize + FFmpeg | Python 3.11, pyannote-audio 4.0.2, PyTorch 2.4 CUDA 12.4 |
 | Database / Storage | Firebase Firestore + Firebase Storage (Admin SDK phía server) | firebase ^12.7, firebase-admin ^13.10 |
 | Cache client | IndexedDB (draft offline) | |
-| AI tóm tắt | Qwen4 (llama.cpp trên VPS, qua Cloudflare Access) ưu tiên; Google Gemini dự phòng; OpenCode Go | |
+| AI tóm tắt | Tóm tắt lại: OpenAI GPT-6 Luna (`app/lib/openai-summary.ts`), tự chuyển sang Gemini khi lỗi hoặc thiếu `OPENAI_API_KEY`; người dùng có Gemini key riêng luôn dùng Gemini. Live Insight: Gemini. Qwen4 trên VPS hiện tắt. | |
 | Reverse proxy / tunnel | Cloudflare (DNS, Workers, Tunnel, Access); Caddy dự kiến cho VPS | |
 | Auth | Firebase Authentication với Google OAuth; OAuth client riêng cho Google Drive import | |
 | Thanh toán / khác | MoMo, Gmail SMTP (nodemailer), MeetingBaaS (bot vào Meet) | |
@@ -76,7 +76,7 @@ uvicorn main:app --reload     # dev local (phỏng đoán lệnh, xem README)
 
 ## 5. Cấu hình & bí mật
 - Front: biến nằm ở `.env.local` (Next) và `.dev.vars` (Wrangler local); production dùng **Cloudflare Worker Secrets**. Mẫu đầy đủ ở `.env.example` (chỉ tên biến, không giá trị thật; luôn cập nhật khi thêm biến). Docker Compose đọc `.env.local`.
-- Biến server chính: `FIREBASE_SERVICE_ACCOUNT_KEY`, `GEMINI_KEY_ENCRYPTION_SECRET`, `GOOGLE_AI_API_KEY`, `GOOGLE_CLIENT_ID/SECRET/REDIRECT_URI`, `RUNPOD_API_KEY`, `RUNPOD_ENDPOINT_ID`, `QWEN_API_BASE_URL`, `QWEN_ACCESS_CLIENT_ID/SECRET`, `QWEN_SUMMARIES_ENABLED`, `EMAIL_USER/PASS`, `MOMO_*`, `MEETINGBAAS_*`, `MEETING_RELAY_*`, `OPEN_CODE_GO_API_KEY`, `GEMINI_*_DAILY_UNITS`, `GEMINI_SYSTEM_DISABLED`.
+- Biến server chính: `FIREBASE_SERVICE_ACCOUNT_KEY`, `GEMINI_KEY_ENCRYPTION_SECRET`, `GOOGLE_AI_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_CLIENT_ID/SECRET/REDIRECT_URI`, `RUNPOD_API_KEY`, `RUNPOD_ENDPOINT_ID`, `QWEN_API_BASE_URL`, `QWEN_ACCESS_CLIENT_ID/SECRET`, `QWEN_SUMMARIES_ENABLED`, `EMAIL_USER/PASS`, `MOMO_*`, `MEETINGBAAS_*`, `MEETING_RELAY_*`, `OPEN_CODE_GO_API_KEY`, `GEMINI_*_DAILY_UNITS`, `GEMINI_SYSTEM_DISABLED`.
 - Biến public (nhúng vào bundle lúc **build**, đổi phải build lại): `NEXT_PUBLIC_FIREBASE_*`, `NEXT_PUBLIC_MEASUREMENT_ID`, `NEXT_PUBLIC_REALTIME_PROCESSING_SERVER`, `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_BASE_URL`, `NEXT_PUBLIC_EXTENSION_ID`. Không bao giờ đặt secret dưới tiền tố `NEXT_PUBLIC_`.
 - **Không đổi** `GEMINI_KEY_ENCRYPTION_SECRET` / service account: Gemini key người dùng đã lưu cần key cũ để giải mã.
 - ASR realtime: `PORT`, `ASR_HOST`, `CLOUDFLARE_TUNNEL_TOKEN`, `DIARIZATION_THRESHOLD`, `DIARIZATION_MARGIN`. File-processing: `HF_TOKEN` (RunPod env).

@@ -6,6 +6,7 @@ import { validWordSlots, validateWordEdits, wordFillPrompt, wordParagraphPrompt 
 import { WORD_PLAN_RESPONSE_FORMAT, validateParagraphPlan } from "@/app/lib/docx/paragraphPlan";
 import { NextResponse } from "next/server";
 import { checkRateLimit } from "@/app/lib/rate-limit";
+import { plainTemplate, REPORT_READING_RULES, writeReportWithOpenAI } from "@/app/lib/openai-summary";
 import { stripCjk, stripEvidenceReferences, stripThinking } from "@/app/lib/text";
 import { parseAiJson } from "@/app/lib/json-parser";
 import { isValidAiSessionId } from "@/app/lib/ai-session";
@@ -245,6 +246,7 @@ export async function POST(req: Request) {
       : [primaryModel];
 
     let prompt = "";
+    let openAiPrompt: ((glossary: string) => string) | undefined;
 
     if (mode === "docx_fill") {
       const plan = wordPlanVersion === 2;
@@ -507,7 +509,7 @@ ${text}`;
       const reportTimeZone = resolveReportTimeZone(timeZone);
       const reportTime = meetingReportTime(createdAt, duration, dateContext, reportTimeZone);
 
-      prompt = `Bạn là thư ký cuộc họp. Viết biên bản bằng tiếng Việt theo đúng MẪU ở dưới. Văn phong hành chính, trung tính, không cường điệu; nếu mẫu là báo cáo ví dụ thì viết theo văn phong của mẫu.
+      const reportPrompt = (readingRules: string, structure: string, glossary = "") => `Bạn là thư ký cuộc họp. Viết biên bản bằng tiếng Việt theo đúng MẪU ở dưới. Văn phong hành chính, trung tính, không cường điệu; nếu mẫu là báo cáo ví dụ thì viết theo văn phong của mẫu.
 ${durationHint}
 ${objectivesPrompt}
 THÔNG TIN CUỘC HỌP:
@@ -519,7 +521,7 @@ THÔNG TIN CUỘC HỌP:
 (Dùng thời gian bắt đầu để đổi "ngày mai", "thứ 2 tới", "tuần sau" thành ngày cụ thể.)
 
 QUY TẮC NỘI DUNG:
-- Bản ghi do máy chép nên nhiều từ bị nghe nhầm thành từ có âm gần giống. Dựa vào mạch nội dung để hiểu đúng thuật ngữ; chỗ không hiểu được thì bỏ, đừng chép từ vô nghĩa. Riêng tên người, tổ chức, hội nghị, sản phẩm nghe không chắc thì giữ như bản ghi, không đổi sang một tên khác.
+${readingRules}
 - Chỉ nêu điều có căn cứ trong bản ghi. Giữ đúng mọi con số, viết số bằng chữ số (năm hai không hai tư là 2024). Không làm tròn, không đoán.
 - Phân biệt đề xuất, câu hỏi, trả lời và quyết định đã chốt. Nếu ý kiến thay đổi trong buổi họp, ghi kết luận cuối cùng.
 - Bao quát mọi chủ đề, kể cả phần hỏi đáp; không lặp một ý ở nhiều mục.
@@ -535,15 +537,31 @@ QUY TẮC VỀ MẪU:
 - Chỉ trả về biên bản, không kèm lời dẫn.
 
 MẪU:
-${structureInstruction}
+${structure}
 
-BẢN GHI:
+${glossary ? `BẢNG GIẢI MÃ (một lượt đọc trước đã đoán, có thể sai; dùng khi hợp mạch):\n${glossary}\n\n` : ""}BẢN GHI:
 ${text}
 `;
+      prompt = reportPrompt(`- Bản ghi do máy chép nên nhiều từ bị nghe nhầm thành từ có âm gần giống. Dựa vào mạch nội dung để hiểu đúng thuật ngữ; chỗ không hiểu được thì bỏ, đừng chép từ vô nghĩa. Riêng tên người, tổ chức, hội nghị, sản phẩm nghe không chắc thì giữ như bản ghi, không đổi sang một tên khác.`, structureInstruction);
+      openAiPrompt = glossary => reportPrompt(REPORT_READING_RULES, plainTemplate(structureInstruction), glossary);
     }
 
     if (cancel.signal.aborted || !await reportStage('generating')) throw new SummaryCancelledError();
-    const generated = stripCjk(await generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access.apiKey,
+    let written: string | undefined;
+    const openAiKey = process.env.OPENAI_API_KEY;
+    // A personal Gemini key is a promise that this user's content goes to their own Google project.
+    if (openAiPrompt && openAiKey && !access.personal) {
+      try {
+        written = await writeReportWithOpenAI({
+          transcript: text, prompt: openAiPrompt, apiKey: openAiKey, signal: cancel.signal,
+          log: (event, metadata) => logDiagnostic(event, { requestId, mode }, metadata),
+        });
+      } catch {
+        if (cancel.signal.aborted) throw new SummaryCancelledError();
+        logDiagnostic("openai_fallback", { requestId, mode }, { fallbackModel: chosenModels[0] });
+      }
+    }
+    const generated = stripCjk(written ?? await generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access.apiKey,
       mode === "full" ? cancel.signal : undefined));
     const summary = mode === "full" ? stripEvidenceReferences(generated) : generated;
     if (cancel.signal.aborted || !await reportStage('saving')) throw new SummaryCancelledError();
