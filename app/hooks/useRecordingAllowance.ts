@@ -76,8 +76,19 @@ export function useRecordingAllowance(onExhausted: () => void, onLowBalance: () 
     await stopInFlight.current;
     const run: RecordingRun = { ...recording, leaseId: crypto.randomUUID() };
     const startedAt = performance.now();
-    const initial = await request("start", run);
+    // Recording may already be running: stop() during this request must wait for it, then release the lease.
     active.current = run;
+    const opening = request("start", run);
+    run.renewal = opening.then(() => {}, () => {});
+    let initial: RecordingAllowance;
+    try {
+      initial = await opening;
+    } catch (error) {
+      if (active.current === run) active.current = null;
+      throw error;
+    }
+    run.renewal = undefined;
+    if (active.current !== run) return;
     clearTimers();
     setIsReconnecting(false);
 

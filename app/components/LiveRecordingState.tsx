@@ -103,6 +103,10 @@ export default function LiveRecordingState({
   const { toast, confirm } = useGlobalUI();
   const saveInFlight = useRef(false);
   const startInFlight = useRef(false);
+  // "mic": waiting for the browser's audio. "confirm": audio is running, or paused, while the server confirms the minutes.
+  const [startPhase, setStartPhase] = useState<"mic" | "confirm" | null>(null);
+  const confirmingRef = useRef<Promise<void> | null>(null);
+  const captureStartedAt = useRef(0);
   const recordingSaved = useRef(false);
   const captureCancelled = useRef(false);
   const autoSaveOnLimit = useRef<() => void>(() => {});
@@ -255,12 +259,14 @@ export default function LiveRecordingState({
   }, [summarizeSegment]);
 
   const handleDeepgramFinal = useCallback(({ speaker, content }: { speaker: number; content: string }) => {
-    if (!premiumRef.current) return;
+    if (!premiumRef.current && !confirmingRef.current) return;
     const formattedLine = `Speaker ${speaker}: ${content}`;
     bufferTextRef.current += (bufferTextRef.current ? "\n" : "") + formattedLine;
 
     const newWords = content.trim().split(/\s+/).length;
     wordCountRef.current += newWords;
+    // Minutes not confirmed yet: keep the words for the next segment.
+    if (!premiumRef.current) return;
 
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
 
@@ -435,7 +441,7 @@ export default function LiveRecordingState({
       }
     };
     const interval = setInterval(() => {
-      if (saveInFlight.current || recordingSaved.current || draftWriteRef.current) return;
+      if (saveInFlight.current || recordingSaved.current || draftWriteRef.current || confirmingRef.current) return;
       if (!latestStateRef.current.isRecording && latestStateRef.current.timer === 0) return;
       draftWriteRef.current = persist().finally(() => { draftWriteRef.current = null; });
     }, meetRecording ? 1000 : draftInterval);
@@ -529,10 +535,33 @@ export default function LiveRecordingState({
     if (liveSessionIdRef.current) void endLiveSession(liveSessionIdRef.current);
   }, [releaseCapture]);
 
+  // Runs while audio is already being captured, so the user does not wait for the server.
+  const confirmRecording = useCallback((permission: Parameters<typeof authorizeRecording>[0], undo: () => void) => {
+    setStartPhase("confirm");
+    const confirming = (async () => {
+      try {
+        await authorizeRecording(permission);
+        if (captureCancelled.current || liveSessionIdRef.current) return;
+        liveSessionIdRef.current = permission.sessionId;
+        setLiveSessionId(permission.sessionId);
+      } catch (error) {
+        if (animationRef.current) cancelAnimationFrame(animationRef.current);
+        setVolume(0);
+        undo();
+        throw error;
+      } finally {
+        confirmingRef.current = null;
+      }
+    })();
+    confirmingRef.current = confirming;
+    return confirming;
+  }, [authorizeRecording]);
+
   const startRecordingSession = useCallback(async (extensionStreamId?: string) => {
     if (!user || startInFlight.current || saveInFlight.current) return;
     startInFlight.current = true;
     captureCancelled.current = false;
+    setStartPhase("mic");
     try {
       const sessionId = liveSessionIdRef.current ?? (extensionSessionId ? `ext_${extensionSessionId}` : `live-${crypto.randomUUID()}`);
       const permission = { sessionId, extensionSessionId, title: meetingTitle.trim(), language };
@@ -551,11 +580,15 @@ export default function LiveRecordingState({
           releaseCapture();
           // Fall through to Case 2
         } else {
-          await authorizeRecording(permission);
           existingRecorder.resume();
+          captureStartedAt.current = performance.now();
           setIsRecording(true);
           startListening(existingStream, timer, language);
           setupVisualizer(existingStream);
+          await confirmRecording(permission, () => {
+            if (existingRecorder.state === "recording") existingRecorder.pause();
+            void stopListening();
+          });
           return;
         }
       } else if (modeChanged) {
@@ -644,17 +677,9 @@ export default function LiveRecordingState({
         return;
       }
       const mediaRecorder = new MediaRecorder(finalStream, { mimeType });
-      await authorizeRecording(permission);
-      if (captureCancelled.current) {
-        releaseCapture();
-        await releaseRecording();
-        return;
-      }
-      if (!liveSessionIdRef.current) {
-        recordingStartedAtRef.current = Date.now();
-        liveSessionIdRef.current = sessionId;
-        setLiveSessionId(sessionId);
-      }
+      const isNewSession = !liveSessionIdRef.current;
+      const previousChunks = audioChunksRef.current.length;
+      if (isNewSession) recordingStartedAtRef.current = Date.now();
       // Đảm bảo không xóa audioChunksRef.current ở đây (bạn đã làm ở bước trước)
 
       mediaRecorder.ondataavailable = (e) => {
@@ -666,11 +691,26 @@ export default function LiveRecordingState({
       // Start with 1s timeslices for chunking
       mediaRecorder.start(1000);
       mediaRecorderRef.current = mediaRecorder;
+      captureStartedAt.current = performance.now();
       setIsRecording(true);
 
       setupVisualizer(finalStream); // Gọi hàm visualizer đã tách
       startListening(finalStream, timer, language);
       requestWakeLock();
+      await confirmRecording(permission, () => {
+        // Not allowed to record: drop the audio captured while waiting for the answer.
+        mediaRecorder.ondataavailable = null;
+        audioChunksRef.current.length = previousChunks;
+        releaseCapture();
+        setTimer(timer);
+        void stopListening().then(() => {
+          if (!isNewSession) return;
+          bufferTextRef.current = "";
+          wordCountRef.current = 0;
+          resetTranscript();
+        });
+      });
+      if (captureCancelled.current) return;
       return true;
     } catch (err) {
       setIsRecording(false);
@@ -679,8 +719,9 @@ export default function LiveRecordingState({
       toast.error(err instanceof Error ? err.message : "Không thể bắt đầu ghi âm.");
     } finally {
       startInFlight.current = false;
+      setStartPhase(null);
     }
-  }, [captureSystemAudio, extensionSessionId, language, timer, user, meetingTitle, startListening, setupVisualizer, requestWakeLock, authorizeRecording, releaseRecording, releaseCapture, toast]);
+  }, [captureSystemAudio, extensionSessionId, language, timer, user, meetingTitle, startListening, setupVisualizer, requestWakeLock, confirmRecording, releaseRecording, releaseCapture, stopListening, resetTranscript, toast]);
 
   const stopRecordingSession = useCallback(async () => {
     setIsRecording(false);
@@ -728,6 +769,8 @@ export default function LiveRecordingState({
 
   const handleToggleRecord = useCallback(() => {
     if (isRecording) {
+      // An extra impatient press on start must not pause the recording that just began.
+      if (performance.now() - captureStartedAt.current < 1000) return;
       stopRecordingSession();
     } else {
       startRecordingSession();
@@ -755,11 +798,13 @@ export default function LiveRecordingState({
       toast.error("Vui lòng đăng nhập!");
       return;
     }
-    if (saveInFlight.current || !liveSessionIdRef.current) return;
+    if (saveInFlight.current || (!liveSessionIdRef.current && !confirmingRef.current)) return;
     saveInFlight.current = true;
     setIsUploading(true);
 
     try {
+      await confirmingRef.current?.catch(() => { /* startRecordingSession shows the error. */ });
+      if (!liveSessionIdRef.current) return;
       await stopRecordingSession();
       const recorder = mediaRecorderRef.current;
       const finalChunk = recorder && recorder.state !== "inactive"
@@ -904,7 +949,7 @@ export default function LiveRecordingState({
         liveSessionId={allowance?.canUsePremium ? liveSessionId : null}
         isCopied={isCopied}
         onBack={() => {
-          if (extensionRecorder.enabled || liveSessionIdRef.current) void finishRecording();
+          if (extensionRecorder.enabled || liveSessionIdRef.current || confirmingRef.current) void finishRecording();
           else onBack();
         }}
         onSave={finishRecording}
@@ -961,11 +1006,12 @@ export default function LiveRecordingState({
             </div>
           ) : <LiveControls
             isListening={isRecording}
+            startPhase={startPhase}
             volume={volume}
             captureSystemAudio={captureSystemAudio}
             onToggleRecord={handleToggleRecord}
             onToggleCaptureSystemAudio={toggleCaptureSystemAudio}
-            canToggleSystemAudio={!isRecording}
+            canToggleSystemAudio={!isRecording && !startPhase}
           />}
         </div>
         <div className="flex rounded-xl bg-slate-200 p-1 md:hidden">

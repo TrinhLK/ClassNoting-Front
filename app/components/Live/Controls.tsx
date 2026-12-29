@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Mic, Pause, MonitorPlay } from "lucide-react";
+import { Loader2, Mic, Pause, MonitorPlay } from "lucide-react";
 
 interface ControlsProps {
   isListening: boolean;
+  startPhase?: "mic" | "confirm" | null;
   volume: number;
   captureSystemAudio: boolean;
   onToggleRecord: () => void;
@@ -12,7 +13,7 @@ interface ControlsProps {
 }
 
 export default function Controls({
-  isListening, volume, captureSystemAudio,
+  isListening, startPhase = null, volume, captureSystemAudio,
   onToggleRecord, onToggleCaptureSystemAudio, canToggleSystemAudio
 }: ControlsProps) {
   const [heights, setHeights] = useState<number[]>(() => Array(20).fill(5));
@@ -49,6 +50,15 @@ export default function Controls({
     };
   }, [isListening]);
 
+  const isStarting = !isListening && startPhase !== null;
+  const status = isListening
+    ? "Đang ghi âm"
+    : startPhase === "confirm"
+      ? "Đang tạm dừng…"
+      : startPhase === "mic"
+        ? captureSystemAudio ? "Hãy chọn tab cần thu âm…" : "Đang bật micro…"
+        : captureSystemAudio ? "Sẵn sàng (Mic + Tab Audio)" : "Sẵn sàng (Mic Only)";
+
   return (
     <div className="bg-slate-900 rounded-2xl p-4 pt-14 md:p-6 shadow-lg shrink-0 flex items-center justify-between gap-4 md:flex-col md:justify-center md:h-64 transition-all relative overflow-hidden">
       <div className="absolute top-3 right-4 md:top-4 md:right-4 z-10">
@@ -74,14 +84,27 @@ export default function Controls({
       </div>
 
       <div className="flex flex-col items-center gap-3">
-        <button onClick={onToggleRecord} className={`w-12 h-12 md:w-16 md:h-16 rounded-full flex items-center justify-center text-white shadow-xl border-4 border-slate-800 transition-transform active:scale-95 shrink-0 ${isListening ? 'bg-yellow-500 animate-pulse' : 'bg-red-600'}`}>
-          {isListening ? <Pause className="w-5 h-5 md:w-6 md:h-6" /> : <Mic className="w-5 h-5 md:w-6 md:h-6" />}
+        <button
+          type="button"
+          onClick={onToggleRecord}
+          disabled={isStarting}
+          aria-busy={isStarting}
+          aria-label={isListening ? "Tạm dừng ghi âm" : isStarting ? status : "Bắt đầu ghi âm"}
+          className={`w-12 h-12 md:w-16 md:h-16 rounded-full flex items-center justify-center text-white shadow-xl border-4 border-slate-800 transition-transform active:scale-95 shrink-0 ${
+            isListening ? "bg-yellow-500 animate-pulse" : isStarting ? "bg-slate-600 cursor-wait" : "bg-red-600"
+          }`}
+        >
+          {isListening ? (
+            <Pause className="w-5 h-5 md:w-6 md:h-6" />
+          ) : isStarting ? (
+            <Loader2 className="w-5 h-5 md:w-6 md:h-6 animate-spin" />
+          ) : (
+            <Mic className="w-5 h-5 md:w-6 md:h-6" />
+          )}
         </button>
-        {!isListening && (
-          <p className="text-slate-500 text-xs animate-pulse">
-            {captureSystemAudio ? "Sẵn sàng (Mic + Tab Audio)" : "Sẵn sàng (Mic Only)"}
-          </p>
-        )}
+        <p role="status" className={`text-xs ${isListening ? "text-slate-300" : "text-slate-500 animate-pulse"}`}>
+          {status}
+        </p>
       </div>
     </div>
   );

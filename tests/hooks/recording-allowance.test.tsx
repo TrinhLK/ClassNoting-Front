@@ -113,3 +113,25 @@ it("releases the lease after an in-flight recovery when the user stops recording
   await advance(100_000);
   expect(actions).toEqual(["start", "heartbeat", "start", "stop"]);
 });
+
+it("releases the lease when the user stops before the first authorization returns", async () => {
+  const actions: string[] = [];
+  let authorize!: (response: Response) => void;
+  const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+    const { action } = JSON.parse(String(init.body));
+    actions.push(action);
+    return action === "start" ? new Promise<Response>(resolve => { authorize = resolve; }) : allowed({ leaseUntil: null });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const { result } = renderHook(() => useRecordingAllowance(vi.fn(), vi.fn()));
+  await act(async () => {
+    const starting = result.current.start(recording);
+    await Promise.resolve();
+    const stopping = result.current.stop();
+    await vi.waitFor(() => expect(actions).toEqual(["start"]));
+    authorize(allowed());
+    await Promise.all([starting, stopping]);
+  });
+  await advance(100_000);
+  expect(actions).toEqual(["start", "stop"]);
+});

@@ -12,22 +12,22 @@ const transcription = vi.hoisted(() => ({
   retry: vi.fn(),
   start: vi.fn(),
 }));
-const recording = vi.hoisted(() => ({ user: null as { uid: string; getIdToken?: () => Promise<string> } | null, release: vi.fn(), pause: vi.fn() }));
+const recording = vi.hoisted(() => ({ user: null as { uid: string; getIdToken?: () => Promise<string> } | null, release: vi.fn(), pause: vi.fn(), authorize: vi.fn(), toastError: vi.fn() }));
 vi.mock("@/app/hooks/useLocalTranscription", () => ({ default: (callback: (event: { speaker: number; content: string }) => void) => {
   transcription.onFinal = callback;
   return { segments: [], interimContent: "", isListening: transcription.listening,
-    connectionError: transcription.connectionError, startListening: transcription.start, stopListening: vi.fn(), resetTranscript: vi.fn(), retryConnection: transcription.retry };
+    connectionError: transcription.connectionError, startListening: transcription.start, stopListening: vi.fn(async () => {}), resetTranscript: vi.fn(), retryConnection: transcription.retry };
 } }));
-vi.mock("@/app/hooks/useRecordingAllowance", () => ({ useRecordingAllowance: () => ({ allowance: { unlimited: true, canUsePremium: true }, start: vi.fn(), stop: recording.release }) }));
+vi.mock("@/app/hooks/useRecordingAllowance", () => ({ useRecordingAllowance: () => ({ allowance: { unlimited: true, canUsePremium: true }, start: recording.authorize, stop: recording.release }) }));
 vi.mock("@/app/lib/api", () => ({ NO_INSIGHT: "Không có nội dung chính.", requestSegmentSummary: vi.fn(), uploadAudioToFirebase: vi.fn(), postGemini: vi.fn() }));
 vi.mock("@/app/context/AuthContext", () => ({ useAuth: () => ({ user: recording.user }) }));
 vi.mock("@/app/lib/db", () => ({ saveMeeting: vi.fn(), updateLiveSession: vi.fn(), endLiveSession: vi.fn() }));
 vi.mock("@/app/context/GlobalUIProvider", () => ({ useGlobalUI: () => ({
-  toast: { warning: vi.fn(), error: vi.fn() }, confirm: vi.fn(async () => true),
+  toast: { warning: vi.fn(), error: recording.toastError }, confirm: vi.fn(async () => true),
 }) }));
 vi.mock("@/app/components/Live/TranscriptView", () => ({ default: ({ onClear }: { onClear: () => void }) => <button onClick={onClear}>Clear transcript</button> }));
-vi.mock("@/app/components/Live/Controls", () => ({ default: ({ isListening, onToggleRecord }: { isListening: boolean; onToggleRecord: () => void }) =>
-  <button onClick={onToggleRecord}>{isListening ? "Tạm dừng" : "Bắt đầu"}</button>,
+vi.mock("@/app/components/Live/Controls", () => ({ default: ({ isListening, startPhase, onToggleRecord }: { isListening: boolean; startPhase: string | null; onToggleRecord: () => void }) =>
+  <button data-phase={startPhase ?? ""} onClick={onToggleRecord}>{isListening ? "Tạm dừng" : "Bắt đầu"}</button>,
 }));
 vi.mock("@/app/components/Live/Header", () => ({ default: () => null }));
 vi.mock("@/app/components/Live/StatusBar", () => ({ default: () => null }));
@@ -195,4 +195,76 @@ it("sends a failed live insight again on a timer, and together with new speech",
   view.unmount();
   await vi.advanceTimersByTimeAsync(600_000);
   expect(sent()).toHaveLength(4);
+});
+
+function stubMicrophone() {
+  let openMic!: () => void;
+  const track = { stop: vi.fn(), readyState: "live" };
+  const started = vi.fn();
+  const devices = { getUserMedia: vi.fn(() => new Promise(resolve => { openMic = () => resolve({ getTracks: () => [track] }); })) };
+  vi.stubGlobal("navigator", { mediaDevices: devices });
+  vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  vi.stubGlobal("MediaRecorder", class {
+    static isTypeSupported = () => true;
+    state = "inactive";
+    start() { this.state = "recording"; started(); }
+    pause() { this.state = "paused"; recording.pause(); }
+    resume() { this.state = "recording"; }
+    stop() { this.state = "inactive"; }
+  });
+  vi.stubGlobal("AudioContext", class {
+    createAnalyser() { return { frequencyBinCount: 1, getByteFrequencyData: vi.fn() }; }
+    createMediaStreamSource() { return { connect: vi.fn() }; }
+    close = vi.fn(async () => {});
+  });
+  return { devices, track, started, openMic: () => act(async () => openMic()) };
+}
+const press = () => act(async () => fireEvent.click(screen.getByRole("button", { name: /Bắt đầu|Tạm dừng/ })));
+
+it("shows the start at once, records before the server answers, and ignores impatient presses", async () => {
+  recording.user = { uid: "test" };
+  const mic = stubMicrophone();
+  let allow!: () => void;
+  recording.authorize.mockImplementationOnce(() => new Promise<void>(resolve => { allow = resolve; }));
+  render(<LiveRecordingState onFinish={vi.fn()} onBack={vi.fn()} />);
+
+  await press();
+  expect(screen.getByRole("button", { name: "Bắt đầu" })).toHaveAttribute("data-phase", "mic");
+  await press();
+  await press();
+  expect(mic.devices.getUserMedia).toHaveBeenCalledOnce();
+  expect(mic.started).not.toHaveBeenCalled();
+
+  await mic.openMic();
+  expect(screen.getByRole("button", { name: "Tạm dừng" })).toBeInTheDocument();
+  expect(mic.started).toHaveBeenCalledOnce();
+  expect(transcription.start).toHaveBeenCalledOnce();
+  await press();
+  expect(recording.pause).not.toHaveBeenCalled();
+
+  await act(async () => allow());
+  expect(screen.getByRole("button", { name: "Tạm dừng" })).toHaveAttribute("data-phase", "");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  await press();
+  expect(recording.pause).toHaveBeenCalledOnce();
+  await press();
+  expect(recording.authorize.mock.calls[1][0].sessionId).toBe(recording.authorize.mock.calls[0][0].sessionId);
+});
+
+it("stops and drops the audio when the server refuses the recording", async () => {
+  recording.user = { uid: "test" };
+  const mic = stubMicrophone();
+  let refuse!: (error: Error) => void;
+  recording.authorize.mockImplementationOnce(() => new Promise<void>((_, reject) => { refuse = reject; }));
+  render(<LiveRecordingState onFinish={vi.fn()} onBack={vi.fn()} />);
+  await press();
+  await mic.openMic();
+  await act(async () => refuse(new Error("Hết phút ghi âm.")));
+  expect(screen.getByRole("button", { name: "Bắt đầu" })).toHaveAttribute("data-phase", "");
+  expect(mic.track.stop).toHaveBeenCalled();
+  expect(recording.toastError).toHaveBeenCalledWith("Hết phút ghi âm.");
+
+  await press();
+  expect(mic.devices.getUserMedia).toHaveBeenCalledTimes(2);
 });
