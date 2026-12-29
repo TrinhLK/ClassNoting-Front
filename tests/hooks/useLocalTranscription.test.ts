@@ -124,6 +124,54 @@ describe("useLocalTranscription — WebSocket reconnect", () => {
     }
   });
 
+  it("shows final text at once, then applies and corrects speaker labels", async () => {
+    const onFinal = vi.fn();
+    const { result } = renderHook(() => useLocalTranscription(onFinal));
+    await act(async () => result.current.startListening(fakeStream));
+    const socket = lastInstance();
+    const url = new URL(socket.url);
+    expect(url.searchParams.get("speaker_updates")).toBe("1");
+    expect(url.searchParams.get("session")).toBeTruthy();
+    const final = (id: number, words: string[], start: number) => ({
+      protocol: 2, is_final: true, connection: "c1", utterance_id: id, speaker_scope: "s", channel: { alternatives: [{
+        transcript: words.join(" "), speaker: -1,
+        words: words.map((word, i) => ({ word, start: start + i * .3, end: start + i * .3 + .2, speaker: -1 })) }] },
+    });
+    const speakers = (utterances: Array<[number, number[]]>) => ({ type: "speakers", speaker_scope: "s",
+      utterances: utterances.map(([utterance_id, labels]) => ({ connection: "c1", utterance_id, speakers: labels })) });
+    const view = () => result.current.segments.map(s => [s.speaker, s.content, Boolean(s.pending)]);
+    act(() => { socket.simulateOpen(); socket.receive({ type: "ready", protocol: 2, speaker_updates: true }); });
+
+    act(() => socket.receive(final(0, ["xin", "chào"], 0)));
+    expect(view()).toEqual([[-1, "Xin chào", true]]);
+    expect(onFinal).not.toHaveBeenCalled();
+    act(() => socket.receive(speakers([[0, [-1, -1]]])));
+    expect(view()).toEqual([[-1, "Xin chào", false]]);
+    act(() => socket.receive(final(1, ["chào", "bạn"], 5)));
+    act(() => socket.receive(speakers([[0, [0, 0]], [1, [1, 0]]])));
+    expect(view()).toEqual([[0, "Xin chào", false], [1, "Chào", false], [0, "Bạn", false]]);
+    expect(onFinal.mock.calls.map(([event]) => event)).toEqual([
+      { speaker: -1, content: "Xin chào" }, { speaker: 1, content: "Chào" }, { speaker: 0, content: "Bạn" }]);
+
+    // No label in time: the sentence still reaches the live summary, once.
+    act(() => socket.receive(final(2, ["tạm", "biệt"], 9)));
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(onFinal).toHaveBeenLastCalledWith({ speaker: -1, content: "Tạm biệt" });
+    act(() => socket.receive(speakers([[2, [0, 0]]])));
+    expect(onFinal).toHaveBeenCalledTimes(4);
+  });
+
+  it("removes provisional text when the server decides it was not speech", async () => {
+    const { result } = renderHook(() => useLocalTranscription());
+    await act(async () => result.current.startListening(fakeStream));
+    const socket = lastInstance();
+    act(() => { socket.simulateOpen(); socket.receive({ type: "ready", protocol: 2, speaker_updates: true }); });
+    act(() => socket.receive({ is_final: false, channel: { alternatives: [{ transcript: "vâng ạ" }] } }));
+    expect(result.current.interimContent).toBe("Vâng ạ");
+    act(() => socket.receive({ type: "discard", utterance_id: 0 }));
+    expect(result.current.interimContent).toBe("");
+  });
+
   it("keeps complete interim text, repeated finals, and the final flush on pause/resume", async () => {
     const onFinal = vi.fn();
     const { result } = renderHook(() => useLocalTranscription(onFinal), {

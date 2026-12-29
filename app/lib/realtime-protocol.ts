@@ -83,12 +83,14 @@ export const convertFloat32ToInt16 = (buffer: Float32Array): Int16Array => {
 export function buildRealtimeUrl(
   baseUrl: string,
   language: string,
-  extra?: { client?: string; session?: string; pauseSeconds?: number; ticket?: string }
+  extra?: { client?: string; session?: string; pauseSeconds?: number; ticket?: string; speakerUpdates?: boolean }
 ): string {
   const params = new URLSearchParams({ language });
   if (extra?.client) params.set("client", extra.client);
   if (extra?.session) params.set("session", extra.session);
   if (extra?.pauseSeconds !== undefined) params.set("pause_seconds", String(extra.pauseSeconds));
+  // Nhận chữ trước, nhãn người nói gửi sau trong gói "speakers" (và có thể được sửa lại).
+  if (extra?.speakerUpdates) params.set("speaker_updates", "1");
   // Vé ASR ngắn hạn (WebSocket trình duyệt không gửi được header Authorization).
   if (extra?.ticket) params.set("ticket", extra.ticket);
   // baseUrl dạng "wss://host" (không query) — chuẩn hiện tại của app.
@@ -119,6 +121,8 @@ export interface ParsedServerPacket {
   serverSpeaker: number;
   speakerScope?: string;
   protocol?: number;
+  /** Định danh câu trong bản ghi: kết nối + số thứ tự. */
+  utteranceKey?: string;
 }
 
 export function parseServerMessage(data: unknown): ParsedServerPacket | null {
@@ -144,7 +148,21 @@ export function parseServerMessage(data: unknown): ParsedServerPacket | null {
     serverSpeaker: fromAlt ?? fromWord ?? -1,
     ...(typeof msg.speaker_scope === "string" ? { speakerScope: msg.speaker_scope } : {}),
     ...(typeof msg.protocol === "number" ? { protocol: msg.protocol } : {}),
+    ...(typeof msg.connection === "string" && typeof msg.utterance_id === "number"
+      ? { utteranceKey: `${msg.connection}:${msg.utterance_id}` } : {}),
   };
+}
+
+/** Gói "speakers": nhãn theo từng từ cho câu mới và cho các câu cũ được sửa lại. */
+export function parseSpeakerUpdate(data: unknown): { scope: string; labels: Map<string, number[]> } | null {
+  if (!data || typeof data !== "object") return null;
+  const msg = data as Record<string, unknown>;
+  if (msg.type !== "speakers" || !Array.isArray(msg.utterances)) return null;
+  const labels = new Map<string, number[]>();
+  for (const item of msg.utterances as Array<Record<string, unknown>>) {
+    if (Array.isArray(item?.speakers)) labels.set(`${item.connection}:${item.utterance_id}`, item.speakers as number[]);
+  }
+  return { scope: String(msg.speaker_scope ?? "legacy"), labels };
 }
 
 // ---------------------------------------------------------------------------
@@ -176,6 +194,8 @@ export type TranscriptSegment = {
   isFinal: boolean;
   words?: Word[];
   uncertain?: boolean;
+  /** Chữ đã chốt, đang chờ máy chủ xác định người nói. */
+  pending?: boolean;
 };
 
 export interface MergeResult {
@@ -193,7 +213,8 @@ export function mergeFinalSegment(
   transcript: string,
   words: Word[],
   speaker: number,
-  prevLastEnd: number
+  prevLastEnd: number,
+  maxWords = Infinity
 ): MergeResult {
   const lastSegment = prev[prev.length - 1];
   const currentStart = words.length > 0 ? words[0].start : prevLastEnd + 0.1;
@@ -201,7 +222,8 @@ export function mergeFinalSegment(
   const lastEnd =
     words.length > 0 ? Math.max(prevLastEnd, words[words.length - 1].end) : prevLastEnd;
 
-  if (lastSegment && lastSegment.speaker === speaker && gap < 1.0) {
+  if (lastSegment && lastSegment.speaker === speaker && gap < 1.0
+    && (lastSegment.words?.length ?? 0) < maxWords) {
     return {
       segments: [
         ...prev.slice(0, -1),
@@ -366,6 +388,48 @@ export function splitSpeakerTurns(packet: ParsedServerPacket): ParsedServerPacke
     return [{ ...packet, rawWords: words, serverSpeaker: -1 }];
   }
   return groups;
+}
+
+/** Một câu đã chốt; nhãn người nói có thể đến sau hoặc được sửa lại. */
+export interface Utterance {
+  packet: ParsedServerPacket;
+  /** false khi còn chờ gói "speakers". */
+  labelled: boolean;
+}
+
+/** Đoạn dài hơn mức này được ngắt để chữ mới không nối vào một khối nằm ngoài tầm nhìn. */
+export const MAX_SEGMENT_WORDS = 40;
+
+export function segmentsFromUtterances(
+  utterances: Utterance[],
+  toSpeaker: (packet: ParsedServerPacket) => number,
+  format: { text: (text: string) => string; words: (words: ServerWord[]) => Word[] }
+): TranscriptSegment[] {
+  let segments: TranscriptSegment[] = [];
+  let lastEnd = 0;
+  for (const { packet, labelled } of utterances) {
+    for (const turn of splitSpeakerTurns(packet)) {
+      const before = segments.length;
+      const merged = mergeFinalSegment(
+        segments, format.text(turn.rawTranscript), format.words(turn.rawWords), toSpeaker(turn), lastEnd, MAX_SEGMENT_WORDS);
+      segments = merged.segments;
+      lastEnd = merged.lastEnd;
+      if (!labelled || segments.length > before) {
+        const last = segments[segments.length - 1];
+        segments[segments.length - 1] = { ...last, uncertain: last.speaker < 0, ...(labelled ? {} : { pending: true }) };
+      }
+    }
+  }
+  return segments;
+}
+
+/** Số thứ tự hiển thị theo lần xuất hiện đầu tiên: mic và tab dùng chung một dãy số. */
+export function speakerOrdinals(segments: Array<{ speaker: number }>): Map<number, number> {
+  const ordinals = new Map<number, number>();
+  for (const { speaker } of segments) {
+    if (speaker >= 0 && !ordinals.has(speaker)) ordinals.set(speaker, ordinals.size + 1);
+  }
+  return ordinals;
 }
 
 export function speakersFromSegments(segments: Array<{ speakerId: string }>) {

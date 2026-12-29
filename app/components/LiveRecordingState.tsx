@@ -298,7 +298,9 @@ export default function LiveRecordingState({
   const segments = useMemo(() => [...localASR.segments,
     ...remoteASR.segments.map(s => ({ ...s, speaker: s.speaker < 0 ? -1 : s.speaker + 10000 }))
   ].sort((a, b) => (a.words?.[0]?.start || 0) - (b.words?.[0]?.start || 0)), [localASR.segments, remoteASR.segments]);
-  const interimContent = [localASR.interimContent, remoteASR.interimContent].filter(Boolean).join(" · ");
+  const interims = useMemo(() => [localASR.interimContent, remoteASR.interimContent].filter(Boolean),
+    [localASR.interimContent, remoteASR.interimContent]);
+  const interimContent = interims.join(" · ");
   const connectionError = localASR.connectionError || remoteASR.connectionError;
   const canRetryASR = Boolean(
     (localASR.connectionError && !localASR.isListening) || (remoteASR.connectionError && !remoteASR.isListening)
@@ -1020,7 +1022,7 @@ export default function LiveRecordingState({
           {allowance?.canUsePremium && <MobileTabBtn active={visibleMobileTab === 'summary'} onClick={() => setMobileTab('summary')} icon={Sparkles} label="Tóm tắt" />}
         </div>
         <div className={`${visibleMobileTab === "transcript" ? "flex" : "hidden md:flex"} min-h-0 min-w-0 md:col-start-1 md:row-start-2`}>
-          <TranscriptView segments={segments} interimContent={interimContent} onClear={handleClearTranscript} />
+          <TranscriptView segments={segments} interims={interims} onClear={handleClearTranscript} />
         </div>
         <aside className={`${visibleMobileTab === "transcript" ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col gap-4 md:col-start-2 md:row-start-1 md:row-span-2`}>
           {extensionSessionId && <div className={`${visibleMobileTab === "meet" ? "flex" : "hidden md:flex"} min-h-0 flex-1`}>

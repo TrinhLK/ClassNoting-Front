@@ -6,6 +6,7 @@ import {
   parseServerMessage,
   mergeText,
   mergeFinalSegment,
+  segmentsFromUtterances,
   resolveSpeakerName,
   SILENCE_BUFFER,
   REALTIME_SAMPLE_RATE,
@@ -193,5 +194,16 @@ describe("realtime-protocol — resolveSpeakerName", () => {
       captionLines: [],
     });
     expect(r.name).toBe("Nguyen Van A");
+  });
+});
+
+describe("segmentsFromUtterances", () => {
+  it("starts a new segment instead of growing one block forever", () => {
+    const words = (n: number) => Array.from({ length: 25 }, (_, i) => ({ word: "a", start: n * 10 + i * .4, end: n * 10 + i * .4 + .4, speaker: 0 }));
+    const utterances = [0, 1, 2].map(n => ({ labelled: true, packet: {
+      kind: "final" as const, rawTranscript: Array(25).fill("a").join(" "), rawWords: words(n), serverSpeaker: 0 } }));
+    const segments = segmentsFromUtterances(utterances, p => p.serverSpeaker, {
+      text: t => t, words: w => w as never });
+    expect(segments.map(s => s.words?.length)).toEqual([50, 25]);
   });
 });
