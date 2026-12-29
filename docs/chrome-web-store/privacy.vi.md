@@ -6,7 +6,7 @@ Cập nhật: 29/12/2026. Chính sách áp dụng cho extension EzNoting kết n
 
 Khi bạn đăng nhập, hệ thống xử lý UID, tên, email và token Firebase để xác thực và lưu phiên vào tài khoản của bạn. Token extension nằm trong bộ nhớ phiên của Chrome.
 
-Khi bạn bắt đầu ghi thủ công hoặc chủ động bật tự động ghi, extension đọc URL/mã cuộc họp, tên và định danh người tham gia trong Meet, trạng thái mic/phát biểu, phụ đề, nội dung chat, người gửi và mốc thời gian. Extension thu âm thanh tab Meet và tab nguồn âm thanh khác khi bạn chủ động thêm tab đó vào cùng phiên họp. Nếu bạn cấp quyền micro, luồng mic của extension chỉ mở khi đọc được mic Meet đang bật. Không thu video/camera. Extension không thu lịch sử duyệt web ngoài các trang cuộc họp mà nó hỗ trợ.
+Khi bạn bắt đầu ghi thủ công hoặc chủ động bật tự động đồng bộ, extension đọc URL/mã cuộc họp, tên và định danh người tham gia trong Meet, trạng thái mic/phát biểu, phụ đề, nội dung chat, người gửi và mốc thời gian. Extension thu âm thanh phát từ tab Meet khi bạn bấm Bắt đầu tab này. Chế độ ghi âm trực tiếp trên web có thể thu micro nếu bạn cấp quyền. Không thu video/camera. Extension không thu lịch sử duyệt web ngoài các trang cuộc họp mà nó hỗ trợ.
 
 ## Mục đích và nơi xử lý
 
@@ -34,7 +34,7 @@ Cài đặt được lưu trên Chrome; audio chưa gửi thành công được 
 
 Bản ghi trên máy chủ không có thời hạn tự xóa cố định ở phiên bản hiện tại. Chủ tài khoản có thể đưa biên bản vào thùng rác và xóa biên bản qua giao diện; thao tác này chưa đồng nghĩa xóa toàn bộ phiên extension, lịch sử phiên hoặc các file audio liên quan. Để yêu cầu xóa đầy đủ dữ liệu phiên/audio/tài khoản, hãy gửi yêu cầu từ email tài khoản của bạn tới trinhlk.vnu@gmail.com; hệ thống cần xác minh quyền sở hữu trước khi xử lý. Không gửi mật khẩu hoặc token qua email.
 
-Chủ phiên có thể tạo liên kết chia sẻ chỉ đọc cho transcript, người nói và chat. Bất kỳ ai có liên kết và khóa truy cập đều có thể xem phạm vi được chia sẻ; hãy chỉ gửi cho người được phép. Biên bản cũng có tính năng chia sẻ trên web. Không đăng công khai liên kết nếu nội dung riêng tư.
+Chủ phiên có thể tạo liên kết chia sẻ chỉ đọc cho transcript, người nói và chat. Nếu chủ phiên bật chia sẻ danh sách người tham gia, người có link cũng xem được tên, thời gian có mặt quan sát được, số bình luận và thời lượng phát biểu đã nhận diện. Bất kỳ ai có liên kết và khóa truy cập đều có thể xem phạm vi được chia sẻ; hãy chỉ gửi cho người được phép. Biên bản cũng có tính năng chia sẻ trên web. Không đăng công khai liên kết nếu nội dung riêng tư.
 
 ## Hoạt động tài khoản và quản trị hạn mức
 
@@ -44,7 +44,7 @@ Tab quản trị chỉ dành cho tài khoản quản trị được chỉ địn
 
 ## Quyền kiểm soát
 
-Bạn có thể chọn ghi thủ công, tắt tự động ghi trong popup, bấm Kết thúc & tạo biên bản hoặc đóng tab họp để dừng thu; thu hồi quyền micro trong Chrome hoặc gỡ extension để ngừng sử dụng. Tắt mic Meet làm extension ngừng luồng mic khi đọc được trạng thái tắt; âm thanh tab vẫn được ghi trong phiên đang hoạt động.
+Bạn có thể chọn ghi thủ công, tắt tự động đồng bộ trong popup, bấm Kết thúc & kết xuất hoặc đóng tab họp để dừng thu; thu hồi quyền micro trong Chrome hoặc gỡ extension để ngừng sử dụng. Bạn có thể quản lý quyền micro của chế độ ghi trực tiếp trong Chrome.
 
 Hãy thông báo và có sự đồng ý phù hợp của người tham gia trước khi ghi âm/chat/phụ đề. Nội dung nhận dạng và gán tên có thể có sai sót; hãy kiểm tra trước khi dùng hoặc chia sẻ biên bản.
 
