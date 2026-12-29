@@ -1,6 +1,6 @@
 # Chính sách quyền riêng tư — EzNoting
 
-Cập nhật: 10/12/2026. Chính sách áp dụng cho extension EzNoting kết nối Google Meet với EzNoting.
+Cập nhật: 29/12/2026. Chính sách áp dụng cho extension EzNoting kết nối Google Meet với EzNoting.
 
 ## Dữ liệu được xử lý
 
@@ -12,7 +12,13 @@ Khi bạn bắt đầu ghi thủ công hoặc chủ động bật tự động g
 
 Trang ghi âm EzNoting truyền âm thanh qua kết nối WebSocket bảo mật đến asr-live.noting.io.vn để nhận dạng lời nói. Dữ liệu phiên được gửi qua HTTPS đến API tại noting.io.vn, chạy trên Cloudflare Workers. Âm thanh các đoạn ghi được lưu trong Firebase Storage; transcript, chat, người tham gia và biên bản được lưu trong Firestore. Firebase Authentication được dùng để đăng nhập.
 
-Khi chủ phiên mở trang live có Live insight hoặc dùng tính năng AI trên web, nội dung văn bản liên quan được gửi qua API của EzNoting tới Google Gemini để tóm tắt hoặc xử lý theo tính năng. Việc xử lý của từng nhà cung cấp còn chịu chính sách và cấu hình tài khoản dịch vụ của họ.
+Khi chủ phiên mở trang live có Live insight hoặc dùng tính năng AI trên web, nội dung văn bản liên quan được gửi qua API của EzNoting tới nhà cung cấp AI để tóm tắt hoặc xử lý theo tính năng:
+
+- **OpenAI:** khi bạn tạo hoặc tóm tắt lại biên bản đầy đủ, transcript (gồm tên người nói và mốc thời gian), thông tin thời gian, mục tiêu cuộc họp và mẫu biên bản bạn chọn được gửi tới OpenAI. Nếu OpenAI không xử lý được, cùng nội dung đó được gửi tới Google Gemini để thay thế.
+- **Google Gemini:** dùng cho Live insight, nhận diện tên người nói và các tính năng AI khác trên web.
+- **Tài khoản có Gemini API key riêng:** mọi tính năng AI, kể cả tóm tắt lại, dùng Google Gemini qua key đó; nội dung không được gửi tới OpenAI.
+
+EzNoting yêu cầu OpenAI không lưu phản hồi để truy xuất lại. Theo chính sách API của OpenAI, dữ liệu gửi qua API mặc định không được dùng để huấn luyện mô hình; OpenAI có thể lưu nhật ký phục vụ phát hiện lạm dụng, thường tối đa 30 ngày. Việc xử lý của từng nhà cung cấp còn chịu chính sách và cấu hình tài khoản dịch vụ của họ.
 
 Bạn có thể thêm Gemini API key riêng trong Thiết lập tài khoản. Key được truyền qua HTTPS tới máy chủ EzNoting, mã hóa AES-256-GCM theo tài khoản trong vùng dữ liệu chỉ server truy cập, và được giải mã khi gọi API Google Gemini. Giao diện chỉ trả trạng thái và bốn ký tự cuối; key không nằm trong extension và không ghi vào log. “Kiểm tra & lưu” gửi một prompt kiểm tra cố định rất ngắn tới Google, không gửi transcript để kiểm tra key. Bạn có thể thay hoặc xóa key trong thiết lập; thao tác xóa ngừng dùng key cho yêu cầu mới, không hủy yêu cầu đang xử lý.
 
