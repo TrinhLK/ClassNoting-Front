@@ -67,7 +67,7 @@ docker build -t ez-noting --build-arg NEXT_PUBLIC_...=... .   # image cho VPS
 # ClassNoting-Realtime-Server
 python server.py              # ws://0.0.0.0:6006, ?language=vi|en|auto
 docker build -t asr-realtime . && docker run -p 6006:6006 asr-realtime
-python -m pytest test_*.py    # (phỏng đoán: test dùng pytest)
+# test: xem skill eznoting-ops (test_mic_client*.py và test_ws_remote.py mở mic thật)
 ruff check . && ruff format . # lint + format (cả 2 repo Python, cấu hình ở ruff.toml)
 
 # ClassNoting-File-Processing
@@ -100,8 +100,13 @@ uvicorn main:app --reload     # dev local (phỏng đoán lệnh, xem README)
 3. Khi kết thúc, luôn ghi: file đã đổi, biến môi trường mới, lệnh để chạy, cách kiểm tra, cách rollback.
 4. Không đoán: thiếu thông tin (cổng, host, credential, phiên bản) thì hỏi hoặc đọc file cấu hình.
 5. Không bao giờ in/ghi bí mật thật vào code, log hoặc câu trả lời.
-6. Không deploy production, đổi DNS, đổi secret, gửi email hay chạy tác vụ trả phí (RunPod, Gemini) khi chưa được đồng ý.
+6. Sửa code xong và test đạt thì push lên GitHub rồi deploy, không cần hỏi lại (quy tắc của chủ dự án). Vẫn phải được đồng ý trước khi đổi DNS, đổi secret, gửi email, xóa dữ liệu hay chạy tác vụ trả phí (RunPod, Gemini) ngoài phần việc được giao.
 7. Trả lời người dùng bằng tiếng Việt.
+8. Trước khi test, push, deploy hoặc rollback: đọc skill `eznoting-ops` (`.claude/skills/eznoting-ops/SKILL.md`).
+9. **Superpowers chỉ dùng cho tính năng lớn.** Quy tắc này thay cho yêu cầu "luôn gọi skill" của `using-superpowers`:
+   - Tính năng lớn (chức năng mới nhiều màn hình hoặc nhiều repo, đổi kiến trúc hay cấu trúc dữ liệu), hoặc khi người dùng yêu cầu: dùng đủ brainstorming, writing-plans, test-driven-development.
+   - Còn lại (câu hỏi, sửa lỗi, chỉnh giao diện, đổi chữ, cấu hình, tài liệu, deploy): **không gọi** skill Superpowers nào, làm thẳng và chạy test liên quan. Lỗi khó, đã sửa một lần chưa được, thì có thể dùng systematic-debugging.
+   - Không chắc lớn hay nhỏ thì coi là nhỏ.
 
 ## 8. Những điều đặc thù / bẫy đã biết
 - **Model ASR trên máy dev không đầy đủ** (thiếu encoder): `.dockerignore` của Realtime-Server loại `model_vi/en/ft/gipformer` để container tự tải bản đầy đủ vào volume. Nếu ASR báo `IndexError` khi tìm `decoder-*.onnx`, chạy `docker compose down -v` rồi lên lại.
@@ -120,4 +125,4 @@ uvicorn main:app --reload     # dev local (phỏng đoán lệnh, xem README)
 - **Firestore/Storage rules**: chỉ có `storage.rules` trong repo, không có `firestore.rules`/`firebase.json` → rules Firestore đang chỉ nằm trên console (cần xác nhận).
 - **Gemini chặn một số vùng edge**: `wrangler.jsonc` ghim `placement` ở `gcp:us-east4`; đừng bỏ.
 - Route `/api/upload` (Vercel Blob) còn trong source nhưng không thấy UI gọi; đừng xóa khi chưa xác minh tích hợp ngoài.
-- Có 5 test fail sẵn từ trước (`AIChatModal.session`, `MeetingListView`, `ai-session`), không phải do thay đổi mới.
+- Có 8 test fail sẵn (30/12/2026: `AIChatModal.session` 3, `AdminAccounts` 5), không phải do thay đổi mới.
