@@ -100,7 +100,7 @@ uvicorn main:app --reload     # dev local (phỏng đoán lệnh, xem README)
 3. Khi kết thúc, luôn ghi: file đã đổi, biến môi trường mới, lệnh để chạy, cách kiểm tra, cách rollback.
 4. Không đoán: thiếu thông tin (cổng, host, credential, phiên bản) thì hỏi hoặc đọc file cấu hình.
 5. Không bao giờ in/ghi bí mật thật vào code, log hoặc câu trả lời.
-6. Không deploy production, đổi DNS, đổi secret, gửi email hay chạy tác vụ trả phí (RunPod, Gemini) khi chưa được đồng ý.
+6. Test đạt thì push lên GitHub rồi deploy, không cần hỏi lại (chủ dự án quyết định 30/12/2026). Không đổi DNS, đổi secret, gửi email hay chạy tác vụ trả phí (RunPod, Gemini) khi chưa được đồng ý.
 7. Trả lời người dùng bằng tiếng Việt.
 8. Trước khi test, push, deploy hoặc rollback: đọc skill `eznoting-ops` (`.claude/skills/eznoting-ops/SKILL.md`).
 9. **Superpowers chỉ dùng cho tính năng lớn.** Quy tắc này thay cho yêu cầu "luôn gọi skill" của `using-superpowers`:
