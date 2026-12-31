@@ -1,4 +1,6 @@
 /** Full meeting reports on OpenAI. The Gemini route falls back to Gemini when anything here throws. */
+import type { TokenMeter } from "./ai-token-usage";
+
 const RESPONSES_URL = "https://api.openai.com/v1/responses";
 export const REPORT_MODEL = "gpt-6-luna";
 const GLOSSARY_TIMEOUT_MS = 75_000;
@@ -52,7 +54,7 @@ export function spokenText(transcript: string) {
     .trim();
 }
 
-async function respond(input: string, apiKey: string, signal: AbortSignal, step: string, log: Log) {
+async function respond(input: string, apiKey: string, signal: AbortSignal, step: string, log: Log, tokens?: TokenMeter) {
   for (let attempt = 1; ; attempt++) {
     const startedAt = performance.now();
     const response = await fetch(RESPONSES_URL, {
@@ -88,6 +90,7 @@ async function respond(input: string, apiKey: string, signal: AbortSignal, step:
       .map((part) => part.text)
       .join("")
       .trim();
+    tokens?.add(data?.usage?.input_tokens, data?.usage?.output_tokens);
     log("openai_complete", {
       step, attempt, status: data?.status === "completed" ? "completed" : "incomplete", durationMs: durationMs(),
       inputTokens: data?.usage?.input_tokens, outputTokens: data?.usage?.output_tokens,
@@ -99,24 +102,25 @@ async function respond(input: string, apiKey: string, signal: AbortSignal, step:
 }
 
 /** Decodes misheard terms first, then writes the report with that list as a hint. */
-export async function writeReportWithOpenAI({ transcript, prompt, apiKey, signal, log }: {
+export async function writeReportWithOpenAI({ transcript, prompt, apiKey, signal, log, tokens }: {
   transcript: string;
   prompt: (glossary: string) => string;
   apiKey: string;
   signal: AbortSignal;
   log: Log;
+  tokens?: TokenMeter;
 }) {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(TOTAL_TIMEOUT_MS)]);
   let glossary = "";
   try {
     glossary = await respond(GLOSSARY_PROMPT + spokenText(transcript), apiKey,
-      AbortSignal.any([deadline, AbortSignal.timeout(GLOSSARY_TIMEOUT_MS)]), "glossary", log);
+      AbortSignal.any([deadline, AbortSignal.timeout(GLOSSARY_TIMEOUT_MS)]), "glossary", log, tokens);
   } catch {
     // The report can still be written without the list.
     deadline.throwIfAborted();
     log("openai_glossary_skipped");
   }
-  const report = await respond(prompt(glossary), apiKey, deadline, "report", log);
+  const report = await respond(prompt(glossary), apiKey, deadline, "report", log, tokens);
   // This model sometimes ends on an empty heading.
   return report.replace(/\s*\n#+\s*$/, "");
 }

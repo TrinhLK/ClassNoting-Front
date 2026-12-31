@@ -12,6 +12,7 @@ import { useAuth } from "@/app/context/AuthContext";
 import { useGlobalUI } from "@/app/context/GlobalUIProvider";
 import { cn } from "@/app/lib/cn";
 import SidebarNavItem from "./SidebarNavItem";
+import UsageSummary from "./UsageSummary";
 import Avatar from "./ui/Avatar";
 import Tooltip from "./ui/Tooltip";
 
@@ -164,6 +165,7 @@ export default function Sidebar({ onNavigate, forceOpen = false }: SidebarProps)
         "border-t border-slate-200 space-y-2",
         collapsed && !forceOpen ? "p-1" : "p-3"
       )}>
+        {user && <UsageSummary collapsed={collapsed && !forceOpen} onNavigate={onNavigate} />}
         {user && (
           <div className={cn(
             "flex items-center gap-2 p-2 rounded-lg",

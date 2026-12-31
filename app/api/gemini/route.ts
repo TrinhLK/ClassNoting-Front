@@ -14,6 +14,7 @@ import { parseAiJson } from "@/app/lib/json-parser";
 import { isValidAiSessionId } from "@/app/lib/ai-session";
 import { verifyExtensionAuth } from "@/app/lib/extension-auth";
 import { authorizeAiUsage, AiAccountError, AI_SETTINGS_URL } from "@/app/lib/ai-account";
+import { saveTokenUsage, tokenMeter, type TokenMeter } from "@/app/lib/ai-token-usage";
 import { PERSONAL_BALANCE_EMPTY, SYSTEM_BALANCE_EMPTY } from "@/app/lib/ai-errors";
 import { meetingReportTime, resolveReportTimeZone } from "@/app/lib/reports/report-time";
 
@@ -38,6 +39,7 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 const SUMMARY_NAMING_TIMEOUT_MS = 15_000;
 
+type AiAccess = Awaited<ReturnType<typeof authorizeAiUsage>> & { tokens: TokenMeter };
 type DiagnosticContext = { requestId: string; mode: string };
 
 function logDiagnostic(event: string, context: DiagnosticContext, metadata: Record<string, unknown> = {}) {
@@ -55,7 +57,7 @@ function tokenUsage(usage: any) {
   return result;
 }
 
-async function generateWithRetry(prompt: string, model: string, mode: string, sessionId: string, diagnostic: DiagnosticContext, apiKey: string, retries = 3, signal?: AbortSignal) {
+async function generateWithRetry(prompt: string, model: string, mode: string, sessionId: string, diagnostic: DiagnosticContext, access: AiAccess, retries = 3, signal?: AbortSignal) {
   for (let attempt = 1; attempt <= retries; attempt++) {
     const startedAt = performance.now();
     const metadata = { requestedModel: model, attempt };
@@ -71,7 +73,7 @@ async function generateWithRetry(prompt: string, model: string, mode: string, se
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
+          Authorization: `Bearer ${access.apiKey}`,
         },
         body: JSON.stringify({
           model: model,
@@ -105,6 +107,8 @@ async function generateWithRetry(prompt: string, model: string, mode: string, se
       }
       const data = await response.json();
       logDiagnostic("body_complete", diagnostic, { ...metadata, status: response.status, durationMs: performance.now() - startedAt });
+      // Empty answers are billed too, so count before looking at the content.
+      access.tokens.add(data.usage?.prompt_tokens, data.usage?.completion_tokens, data.usage?.total_tokens);
       const message = data.choices?.[0]?.message;
       const raw = (message?.content || "").trim();
       const content = stripThinking(raw);
@@ -141,7 +145,7 @@ async function generateWithRetry(prompt: string, model: string, mode: string, se
   throw new Error("Retry failed");
 }
 
-async function generateWithFallback(prompt: string, models: string[], mode: string, sessionId: string, requestId: string, apiKey: string, signal?: AbortSignal) {
+async function generateWithFallback(prompt: string, models: string[], mode: string, sessionId: string, requestId: string, access: AiAccess, signal?: AbortSignal) {
   const startedAt = performance.now();
   // Never log arbitrary client mode values or upstream error messages/bodies.
   const diagnostic = { requestId, mode: Object.prototype.hasOwnProperty.call(MODELS, mode) ? mode : "unknown" };
@@ -149,7 +153,7 @@ async function generateWithFallback(prompt: string, models: string[], mode: stri
   let lastError: unknown;
   for (const [index, model] of models.entries()) {
     try {
-      const content = await generateWithRetry(prompt, model, mode, sessionId, diagnostic, apiKey, mode === 'docx_fill' ? 1 : 3, signal);
+      const content = await generateWithRetry(prompt, model, mode, sessionId, diagnostic, access, mode === 'docx_fill' ? 1 : 3, signal);
       logDiagnostic("pipeline_complete", diagnostic, { outcome: "success", requestedModel: model, durationMs: performance.now() - startedAt });
       return content;
     } catch (error) {
@@ -180,7 +184,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
   }
 
-  let access: Awaited<ReturnType<typeof authorizeAiUsage>> | undefined;
+  let access: AiAccess | undefined;
+  let uid = "";
   // Returns false once the user cancelled this summary (or a newer one replaced it).
   let reportStage: (stage: SummaryStage) => Promise<boolean> = async () => true;
   const cancel = new AbortController();
@@ -214,7 +219,8 @@ export async function POST(req: Request) {
     if (auth instanceof NextResponse) return auth;
     const inferredMeeting = sessionId.startsWith("summary-") || sessionId.startsWith("tasks-")
       ? { kind: "meeting", id: sessionId.replace(/^(summary|tasks)-/, "") } : undefined;
-    access = await authorizeAiUsage(auth.uid, aiMeeting || inferredMeeting);
+    uid = auth.uid;
+    access = { ...await authorizeAiUsage(uid, aiMeeting || inferredMeeting), tokens: tokenMeter() };
     if (mode === "full") {
       logDiagnostic("summary_authorized", { requestId, mode }, { durationMs: performance.now() - authorizationStarted });
     }
@@ -257,7 +263,7 @@ export async function POST(req: Request) {
 
     if (mode === "docx_fill") {
       const plan = wordPlanVersion === 2;
-      const raw = await generateWithFallback(plan ? wordParagraphPrompt(text, wordSlots) : wordFillPrompt(text, wordSlots), chosenModels, plan ? 'docx_fill' : 'docx_fill_legacy', sessionId, requestId, access.apiKey);
+      const raw = await generateWithFallback(plan ? wordParagraphPrompt(text, wordSlots) : wordFillPrompt(text, wordSlots), chosenModels, plan ? 'docx_fill' : 'docx_fill_legacy', sessionId, requestId, access);
       let edits;
       try { edits = plan ? validateParagraphPlan(parseAiJson(raw, mode, "object"),wordSlots) : validateWordEdits(parseAiJson(raw, mode, "array"), wordSlots); }
       catch { throw new AiAccountError('WORD_FILL_INVALID','AI chưa trả nội dung khớp mẫu Word. Biên bản vẫn được giữ; bạn có thể thử tải Word lại.',422); }
@@ -269,7 +275,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "Thiếu cuộc họp cần xác định người nói" }, { status: 400 });
       }
       await resolveSpeakerNames(aiMeeting.id, auth.uid, "", prompt =>
-        generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access!.apiKey));
+        generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access!));
       return await complete("Đã đối chiếu tên người nói từ hội thoại");
     }
 
@@ -316,7 +322,7 @@ export async function POST(req: Request) {
       ]
       QUAN TRỌNG: Chỉ trả về JSON Array thuần túy, không dùng Markdown \`\`\`json.
       `;
-      const rawText = await generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access.apiKey);
+      const rawText = await generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access);
       const parsed = parseAiJson(rawText, "extract_json", "array");
       const cleanText = Array.isArray(parsed)
         ? JSON.stringify(parsed, (_k, v) => typeof v === "string" ? stripCjk(v) : v)
@@ -409,7 +415,7 @@ ${text}`;
       NGỮ CẢNH CUỘC HỌP (nếu có):
       ${contextBlock}
       `;
-      const rawText = await generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access.apiKey);
+      const rawText = await generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access);
       const cleanText = stripCjk(rawText.replace(/```json|```/g, "").trim());
       return await complete(cleanText);
     } else if (mode === "qa") {
@@ -452,7 +458,7 @@ ${text}`;
         const diagnostic = { requestId, mode: "speaker_names" };
         try {
           const namedText = resolveSpeakerNames(inferredMeeting.id, auth.uid, text, prompt =>
-            generateWithRetry(prompt, chosenModels[0], "speaker_names", sessionId, diagnostic, access!.apiKey, 1, controller.signal),
+            generateWithRetry(prompt, chosenModels[0], "speaker_names", sessionId, diagnostic, access!, 1, controller.signal),
           controller.signal);
           text = await Promise.race([namedText, deadline]);
           logDiagnostic("summary_speakers_prepared", { requestId, mode }, {
@@ -560,7 +566,7 @@ ${text}
     if (openAiPrompt && openAiKey && !access.personal) {
       try {
         written = await writeReportWithOpenAI({
-          transcript: text, prompt: openAiPrompt, apiKey: openAiKey, signal: cancel.signal,
+          transcript: text, prompt: openAiPrompt, apiKey: openAiKey, signal: cancel.signal, tokens: access.tokens,
           log: (event, metadata) => logDiagnostic(event, { requestId, mode }, metadata),
         });
       } catch {
@@ -568,7 +574,7 @@ ${text}
         logDiagnostic("openai_fallback", { requestId, mode }, { fallbackModel: chosenModels[0] });
       }
     }
-    const generated = stripCjk(written ?? await generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access.apiKey,
+    const generated = stripCjk(written ?? await generateWithFallback(prompt, chosenModels, mode, sessionId, requestId, access,
       mode === "full" ? cancel.signal : undefined));
     const summary = mode === "full" ? stripEvidenceReferences(generated) : generated;
     if (cancel.signal.aborted || !await reportStage('saving')) throw new SummaryCancelledError();
@@ -616,5 +622,7 @@ ${text}
     return NextResponse.json({ error: errorMessage, code: personal ? "PERSONAL_AI_ERROR" : "AI_UNAVAILABLE", settingsUrl: AI_SETTINGS_URL }, { status });
   } finally {
     stopWatching();
+    // Failed and cancelled runs still used the tokens of the calls that finished.
+    if (access) await saveTokenUsage(uid, access.tokens.used);
   }
 }

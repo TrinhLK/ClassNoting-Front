@@ -28,6 +28,16 @@ export type AdminMinuteOrder = {
   transactionId?: string;
 };
 
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+}
+/** Tokens were not recorded per account before this day. */
+export const TOKENS_COUNTED_SINCE = "01/01/2027";
+
+/** Rounded down to a tenth, so the screen never promises more minutes than are left. */
+export const formatMinutes = (ms: number) => (Math.floor(ms / 6000) / 10).toLocaleString("vi-VN");
+
 export interface MinuteBalance {
   freeMs: number;
   paidMs: number;

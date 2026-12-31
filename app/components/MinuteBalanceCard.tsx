@@ -3,17 +3,17 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { minuteRequest } from "../lib/minute-client";
-import { FREE_RECORDING_MINUTES, LOW_BALANCE_MS, MINUTE_PACK, MOMO_TRANSACTION_ID, PREMIUM_REQUIRED } from "../lib/minute-plan";
-import type { MinuteBalance, MinuteOrder } from "../lib/minute-plan";
+import { rememberAccountUsage } from "../hooks/useMinuteBalance";
+import { formatMinutes, FREE_RECORDING_MINUTES, LOW_BALANCE_MS, MINUTE_PACK, MOMO_TRANSACTION_ID, PREMIUM_REQUIRED, TOKENS_COUNTED_SINCE } from "../lib/minute-plan";
+import type { MinuteBalance, MinuteOrder, TokenUsage } from "../lib/minute-plan";
 import Button from "./ui/Button";
 import Card from "./ui/Card";
 import Modal from "./ui/Modal";
 
 type Account = {
-  balance: MinuteBalance; order: MinuteOrder | null; recipient: { phone: string; name: string } | null;
+  balance: MinuteBalance; tokens?: TokenUsage | null; order: MinuteOrder | null; recipient: { phone: string; name: string } | null;
   merchantCheckout?: boolean; sandboxCheckout?: boolean;
 };
-const formatMinutes = (ms: number) => (Math.floor(ms / 6000) / 10).toLocaleString("vi-VN");
 
 export default function MinuteBalanceCard() {
   const { user } = useAuth();
@@ -34,6 +34,9 @@ export default function MinuteBalanceCard() {
   const qrImage = qr && qr.uid === uid && qr.reference === reference ? qr.image : null;
   const prefilled = !!qrImage && qr?.prefilled;
   const transactionId = report?.reference === reference ? report?.id ?? "" : pending?.reportedTransactionId ?? "";
+
+  // Keeps the sidebar in step with what this card shows.
+  useEffect(() => { if (state) rememberAccountUsage(state.uid, state.account); }, [state]);
 
   useEffect(() => {
     if (!uid) return;
@@ -119,20 +122,30 @@ export default function MinuteBalanceCard() {
   }
 
   const balance = account?.balance;
+  const tokens = account?.tokens;
   return <Card className="space-y-4">
     <section id="minutes" className="scroll-mt-6 space-y-4" aria-labelledby="minutes-heading">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 id="minutes-heading" className="font-semibold text-slate-900">Phút ghi âm</h2>
+          <h2 id="minutes-heading" className="font-semibold text-slate-900">Phút ghi âm và token AI</h2>
           <p className="mt-1 text-sm text-slate-600">Mỗi tài khoản được tặng {FREE_RECORDING_MINUTES} phút ghi âm và nhận dạng lời nói trực tiếp.</p>
         </div>
-        <Button size="sm" variant="outline" onClick={() => void request()} disabled={busy}>Làm mới số dư</Button>
+        <Button size="sm" variant="outline" onClick={() => void request()} disabled={busy}>Làm mới</Button>
       </div>
       {balance && <dl className="grid gap-3 rounded-xl bg-slate-50 p-3 text-sm sm:grid-cols-3">
-        <div><dt>Phút tặng còn lại</dt><dd className="font-semibold">{balance.unlimited ? "Không giới hạn" : formatMinutes(balance.freeMs)}</dd></div>
-        <div><dt>Phút mua còn lại</dt><dd className="font-semibold">{formatMinutes(balance.paidMs)}</dd></div>
-        <div><dt>Đã ghi</dt><dd className="font-semibold">{formatMinutes(balance.usedMs)} phút</dd></div>
+        <div><dt className="text-slate-600">Đã dùng</dt><dd className="text-base font-semibold">{formatMinutes(balance.usedMs)} phút</dd></div>
+        <div>
+          <dt className="text-slate-600">Còn lại</dt>
+          <dd className="text-base font-semibold">{balance.unlimited ? "Không giới hạn" : `${formatMinutes(balance.freeMs + balance.paidMs)} phút`}</dd>
+          {!balance.unlimited && <dd className="text-xs text-slate-600">Tặng {formatMinutes(balance.freeMs)} · Mua {formatMinutes(balance.paidMs)}</dd>}
+        </div>
+        <div>
+          <dt className="text-slate-600">Token AI đã dùng</dt>
+          <dd className="text-base font-semibold">{tokens ? (tokens.inputTokens + tokens.outputTokens).toLocaleString("vi-VN") : "Chưa tải được"}</dd>
+          {tokens && <dd className="text-xs text-slate-600">AI đọc {tokens.inputTokens.toLocaleString("vi-VN")} · AI viết {tokens.outputTokens.toLocaleString("vi-VN")}</dd>}
+        </div>
       </dl>}
+      {balance && <p className="text-xs text-slate-600">Token là lượng chữ AI đọc và viết khi tóm tắt, tạo Live Insight hoặc trả lời câu hỏi. Token không trừ vào số phút và được tính từ ngày {TOKENS_COUNTED_SINCE}.</p>}
       {balance && !balance.unlimited && balance.freeMs + balance.paidMs <= LOW_BALANCE_MS &&
         <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
           {balance.freeMs + balance.paidMs > 0 ? "Số dư còn khoảng 60 phút hoặc ít hơn." : "Bạn đã hết phút ghi âm."} Cuộc họp tự dừng và lưu khi hết phút.
