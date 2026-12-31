@@ -23,6 +23,7 @@ export default function MeetingNotifications({ user }: { user: User }) {
   const [saving, setSaving] = useState(false);
   const [position, setPosition] = useState({ top: 0, left: 12, width: 320 });
   const version = useRef(0);
+  const applied = useRef(0);
   const pending = useRef<Promise<void> | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -37,7 +38,9 @@ export default function MeetingNotifications({ user }: { user: User }) {
     if (!cursor) setLocal(localMeetingNotices(user.uid));
     try {
       const page = await issueRequest<MeetingNoticePage>(user, `/api/notifications${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
-      if (attempt !== version.current) return;
+      // Reopening the bell starts another load: still show this one unless a newer one already arrived.
+      if (attempt < applied.current) return;
+      applied.current = attempt;
       setData(previous => {
         const previousById = new Map(previous.items.map(notice => [notice.id, notice]));
         const current = page.items.map(notice => {
@@ -74,10 +77,22 @@ export default function MeetingNotifications({ user }: { user: User }) {
   }, []);
 
   useEffect(() => {
-    const refresh = () => open ? void load() : setUnseen(true);
+    // Load right away, open or not, so the new notice is already listed when the bell is clicked.
+    const refresh = (event: Event) => {
+      const notice = (event as CustomEvent<MeetingNotice | null>).detail;
+      if (notice) setData(previous => ({ ...previous, items: [notice, ...previous.items.filter(item => item.id !== notice.id)] }));
+      else setUnseen(true);
+      void load();
+    };
+    // A report may have finished in another tab or on another device.
+    const refreshVisible = () => { if (!document.hidden) void load(); };
     window.addEventListener(noticesChanged, refresh);
-    return () => window.removeEventListener(noticesChanged, refresh);
-  }, [open, load]);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      window.removeEventListener(noticesChanged, refresh);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
+  }, [load]);
 
   useEffect(() => {
     if (!open) return;
@@ -103,7 +118,10 @@ export default function MeetingNotifications({ user }: { user: User }) {
   const initial = useRef(load);
   useEffect(() => { void initial.current(); }, []);
   useEffect(() => { if (open) heading.current?.focus(); }, [open, detailId]);
-  useEffect(() => () => { version.current++; }, []);
+  useEffect(() => {
+    applied.current = 0;
+    return () => { version.current++; applied.current = Infinity; };
+  }, []);
 
   const { notices, serverIds, unreadIds } = useMemo(() => {
     const serverIds = new Set(data.items.map(notice => notice.id));

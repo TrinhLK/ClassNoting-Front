@@ -118,7 +118,7 @@ it("shows a report the server already saved without waiting for the browser's da
   });
   expect(onResult).toHaveBeenCalledWith(expect.objectContaining({ status: "completed", summary: "Server report" }));
   expect(updateMeetingProcess).toHaveBeenCalledTimes(1);
-  expect(notifySummaryDone).toHaveBeenCalledWith(meeting);
+  expect(notifySummaryDone).toHaveBeenCalledWith(meeting, expect.any(String));
   expect(getSummaryJob(meeting.id)).toBeUndefined();
 });
 
@@ -132,5 +132,5 @@ it("does not mark the meeting failed when the connection drops but the server sa
   });
   expect(updateMeetingProcess).toHaveBeenCalledTimes(1);
   expect(toast.error).not.toHaveBeenCalled();
-  expect(notifySummaryDone).toHaveBeenCalledWith(meeting);
+  expect(notifySummaryDone).toHaveBeenCalledWith(meeting, expect.any(String));
 });

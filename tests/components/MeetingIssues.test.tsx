@@ -1,6 +1,6 @@
 import React from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { User } from "firebase/auth";
 import MeetingNotifications from "@/app/components/MeetingNotifications";
 import ReportIssue from "@/app/components/Meeting/ReportIssue";
@@ -27,7 +27,7 @@ const notices = [
 
 // The bell checks once when it appears, then loads again when it is opened.
 const nothing = { items: [], nextCursor: null, readThrough: 0 };
-beforeEach(() => mock.request.mockReset());
+beforeEach(() => { mock.request.mockReset(); });
 
 it("opens a notification, marks it read, and shows its guidance and reporting", async () => {
   mock.request.mockResolvedValueOnce(nothing).mockResolvedValueOnce({ items: [notices[0]], nextCursor: null, readThrough: 0 })
@@ -109,4 +109,27 @@ it("lights the bell for a report that finished while away and links straight to 
   fireEvent.click(screen.getByRole("button", { name: "Thông báo" }));
   expect(await screen.findByRole("link", { name: /Đã tóm tắt xong · CLC1/ })).toHaveAttribute("href", "/meeting/test-meeting");
   expect(screen.queryByText("Gợi ý xử lý")).toBeNull();
+});
+
+it("lists a finished report on the first click, even while the server is still answering", async () => {
+  mock.request.mockResolvedValueOnce({ ...nothing, items: [notices[1]] });
+  render(<MeetingNotifications user={user} />);
+  await screen.findByLabelText("Có thông báo chưa đọc");
+  mock.request.mockReturnValue(new Promise(() => {}));
+  const done = { ...notices[0], code: "SUMMARY_COMPLETED", createdAt: notices[0].createdAt + 1 };
+  act(() => { window.dispatchEvent(new CustomEvent("meeting-notices-changed", { detail: done })); });
+  fireEvent.click(screen.getByRole("button", { name: "Thông báo" }));
+  expect(screen.getByRole("link", { name: /Đã tóm tắt xong · CLC1/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Tóm tắt cuộc họp · CLC2.*Chưa đọc/ })).toBeInTheDocument();
+});
+
+it("keeps a load that finishes after the bell was clicked again", async () => {
+  let finish!: (value: unknown) => void;
+  mock.request.mockResolvedValueOnce(nothing)
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockReturnValue(new Promise(() => {}));
+  render(<MeetingNotifications user={user} />);
+  const bell = screen.getByRole("button", { name: "Thông báo" });
+  for (let click = 0; click < 3; click++) fireEvent.click(bell);
+  finish({ ...nothing, items: [notices[0]] });
+  expect(await screen.findByRole("button", { name: /Tóm tắt cuộc họp · CLC1.*Chưa đọc/ })).toBeInTheDocument();
 });

@@ -1,5 +1,6 @@
 "use client";
 import { toast } from "sonner";
+import { SUMMARY_DONE, type MeetingNotice } from "./meeting-issues";
 import { noticesChanged } from "./meeting-issues-client";
 
 const ASKED_KEY = "summary-notify-asked";
@@ -14,15 +15,20 @@ export function askSummaryNotifications() {
   } catch { /* Notifications are optional. */ }
 }
 
-/** Tell the user a report is ready: in the app, and from the browser when they are elsewhere. */
-export function notifySummaryDone(meeting: { id: string; title?: string }) {
+/**
+ * Tell the user a report is ready: in the app, and from the browser when they are elsewhere.
+ * `noticeId` is the notice the server already stored, so the bell can list it without waiting.
+ */
+export function notifySummaryDone(meeting: { id: string; title?: string }, noticeId?: string) {
   const path = meetingPath(meeting.id);
   const title = meeting.title?.trim() || "Cuộc họp chưa đặt tên";
   const viewing = () => window.location.pathname === path;
   // A new tab keeps a recording in this one running.
   const open = () => { window.focus(); if (!viewing()) window.open(path, "_blank", "noopener"); };
 
-  window.dispatchEvent(new Event(noticesChanged));
+  const notice: MeetingNotice | undefined = noticeId ? { id: noticeId, meetingId: meeting.id, meetingTitle: title,
+    action: "full", code: SUMMARY_DONE, message: "Biên bản đã sẵn sàng.", createdAt: Date.now() } : undefined;
+  window.dispatchEvent(new CustomEvent(noticesChanged, { detail: notice }));
   toast.success(`Đã tóm tắt xong: ${title}`, {
     id: `summary-${meeting.id}`,
     ...(viewing() ? {} : { duration: 15_000, action: { label: "Mở cuộc họp", onClick: open } }),

@@ -141,7 +141,7 @@ export function useSummarize(onRefresh?: () => void, onResult?: (result: Summary
       });
       if (saved) {
         show();
-        notifySummaryDone(meeting);
+        notifySummaryDone(meeting, operationId);
         return;
       }
 
@@ -178,7 +178,7 @@ export function useSummarize(onRefresh?: () => void, onResult?: (result: Summary
       if (user && !error.status && !received) {
         const outcome = await waitForServerSummary(user, meetingId, job, signal);
         if (outcome === "done") {
-          notifySummaryDone(meeting);
+          notifySummaryDone(meeting, operationId);
           return;
         }
         if (outcome === "cancelled") {
