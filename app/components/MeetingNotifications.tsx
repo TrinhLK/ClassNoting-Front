@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { ArrowLeft, Bell, Check, X } from "lucide-react";
 import type { User } from "firebase/auth";
 import Button from "./ui/Button";
-import { maxNoticeReadBatch, meetingActions, meetingNoticeGuidance, type MeetingNotice, type MeetingNoticePage } from "../lib/meeting-issues";
+import { maxNoticeReadBatch, meetingActions, meetingNoticeGuidance, SUMMARY_DONE, type MeetingNotice, type MeetingNoticePage } from "../lib/meeting-issues";
 import { issueRequest, localMeetingNotices, noticesChanged, readLocalMeetingNotices } from "../lib/meeting-issues-client";
 
 const emptyPage: MeetingNoticePage = { items: [], nextCursor: null, readThrough: 0 };
@@ -99,6 +99,9 @@ export default function MeetingNotifications({ user }: { user: User }) {
     };
   }, [open, close, detailId, placePanel]);
 
+  // A report may have finished while the app was closed, so check once instead of waiting for a click.
+  const initial = useRef(load);
+  useEffect(() => { void initial.current(); }, []);
   useEffect(() => { if (open) heading.current?.focus(); }, [open, detailId]);
   useEffect(() => () => { version.current++; }, []);
 
@@ -206,13 +209,15 @@ export default function MeetingNotifications({ user }: { user: User }) {
                 <input type="checkbox" aria-label={`Chọn thông báo ${meetingActions[notice.action]} · ${notice.meetingTitle}`}
                   checked={selectedUnread.includes(notice.id)} disabled={saving || !!notice.readAt}
                   onChange={() => setSelected(previous => previous.includes(notice.id) ? previous.filter(id => id !== notice.id) : [...previous, notice.id])} />
-                <button type="button" className="min-w-0 flex-1 py-3 text-left hover:underline" onClick={() => {
-                  setDetailId(notice.id);
-                  if (!notice.readAt) markRead([notice.id]);
-                }}>
-                  <span className={`block truncate text-sm text-slate-900 ${notice.readAt ? "" : "font-semibold"}`}>{meetingActions[notice.action]} · {notice.meetingTitle}</span>
-                  <span className="mt-0.5 block text-xs text-slate-500">{formatNoticeTime(notice.createdAt)} · {notice.readAt ? "Đã đọc" : "Chưa đọc"}</span>
-                </button>
+                {notice.code === SUMMARY_DONE
+                  ? <Link href={`/meeting/${encodeURIComponent(notice.meetingId)}`} className="min-w-0 flex-1 py-3 text-left hover:underline" onClick={() => {
+                    if (!notice.readAt) markRead([notice.id]);
+                    close();
+                  }}><NoticeSummary notice={notice} /></Link>
+                  : <button type="button" className="min-w-0 flex-1 py-3 text-left hover:underline" onClick={() => {
+                    setDetailId(notice.id);
+                    if (!notice.readAt) markRead([notice.id]);
+                  }}><NoticeSummary notice={notice} /></button>}
                 {!notice.readAt && <button type="button" disabled={saving} title="Đánh dấu đã đọc"
                   aria-label={`Đánh dấu đã đọc ${meetingActions[notice.action]} · ${notice.meetingTitle}`} onClick={() => void markRead([notice.id])}
                   className="shrink-0 rounded-md p-2 text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"><Check className="h-4 w-4" aria-hidden="true" /></button>}
@@ -228,6 +233,14 @@ export default function MeetingNotifications({ user }: { user: User }) {
 }
 
 const formatNoticeTime = (timestamp: number) => new Date(timestamp).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" });
+
+function NoticeSummary({ notice }: { notice: MeetingNotice }) {
+  const label = notice.code === SUMMARY_DONE ? "Đã tóm tắt xong" : meetingActions[notice.action];
+  return <>
+    <span className={`block truncate text-sm text-slate-900 ${notice.readAt ? "" : "font-semibold"}`}>{label} · {notice.meetingTitle}</span>
+    <span className="mt-0.5 block text-xs text-slate-500">{formatNoticeTime(notice.createdAt)} · {notice.readAt ? "Đã đọc" : "Chưa đọc"}</span>
+  </>;
+}
 
 function NoticeDetail({ notice, storedLocally, close }: { notice: MeetingNotice; storedLocally: boolean; close: () => void }) {
   const meeting = `/meeting/${encodeURIComponent(notice.meetingId)}`;

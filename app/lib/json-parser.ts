@@ -46,6 +46,6 @@ export const parseAiJson = (
   const fallback = prefer === "array" ? tryObj(candidate) : tryArr(candidate);
   if (fallback !== undefined) return fallback;
 
-  console.error(`[${context}] AI response không parse được:`, text.slice(0, 500));
+  console.error(`[${context}] AI response không parse được`, { length: text.length });
   throw new Error(`AI trả về JSON không hợp lệ (${context})`);
 };

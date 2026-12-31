@@ -1,7 +1,9 @@
 // app/api/gemini/route.ts
 import { resolveSpeakerNames } from "@/app/lib/resolve-speaker-names";
-import { isSummaryOperationActive, updateSummaryStage } from "@/app/lib/summary-progress-server";
+import { isSummaryOperationActive, parseSummarySave, saveSummaryResult, updateSummaryStage } from "@/app/lib/summary-progress-server";
 import type { SummaryStage } from "@/app/lib/summary-progress";
+import { issueIdPattern, SUMMARY_DONE } from "@/app/lib/meeting-issues";
+import { saveMeetingNotice } from "@/app/lib/meeting-issues-server";
 import { validWordSlots, validateWordEdits, wordFillPrompt, wordParagraphPrompt } from "@/app/lib/docx/wordFillPrompt";
 import { WORD_PLAN_RESPONSE_FORMAT, validateParagraphPlan } from "@/app/lib/docx/paragraphPlan";
 import { NextResponse } from "next/server";
@@ -183,8 +185,10 @@ export async function POST(req: Request) {
   let reportStage: (stage: SummaryStage) => Promise<boolean> = async () => true;
   const cancel = new AbortController();
   let stopWatching = () => {};
+  // Set when this request may store the report itself; false means the run was cancelled.
+  let storeReport: ((summary: string) => Promise<boolean>) | undefined;
   try {
-    let { text, mode, sessionId, aiMeeting, dateContext, previousSummary, previousText, departments, teams, question, history, templateStructure, meetingObjectives, placeholders, context, duration, createdAt, timeZone, wordSlots, summaryOperationId, wordPlanVersion } = await req.json();
+    let { text, mode, sessionId, aiMeeting, dateContext, previousSummary, previousText, departments, teams, question, history, templateStructure, meetingObjectives, placeholders, context, duration, createdAt, timeZone, wordSlots, summaryOperationId, saveSummary, wordPlanVersion } = await req.json();
     if (templateStructure !== undefined && (typeof templateStructure !== "string" || templateStructure.length > 100_000)) {
       return NextResponse.json({ error: "Mẫu biên bản không hợp lệ hoặc quá dài." }, { status: 400 });
     }
@@ -225,10 +229,13 @@ export async function POST(req: Request) {
           return true;
         }
       };
-      // Stop paying for generation when the user cancels, from this tab or another one.
-      req.signal?.addEventListener("abort", () => cancel.abort(), { once: true });
       const meetingId = inferredMeeting.id;
       const operationId = summaryOperationId;
+      const save = parseSummarySave(saveSummary, auth.uid);
+      if (save) storeReport = summary => saveSummaryResult(meetingId, auth.uid, operationId, summary, save);
+      // Without a server save, a closed tab means nobody will receive the report. With one, only an
+      // explicit cancel (seen by the watcher below) stops it.
+      else req.signal?.addEventListener("abort", () => cancel.abort(), { once: true });
       const watcher = setInterval(() => {
         void isSummaryOperationActive(meetingId, auth.uid, operationId)
           .then(active => { if (!active) cancel.abort(); }, () => {});
@@ -565,6 +572,25 @@ ${text}
       mode === "full" ? cancel.signal : undefined));
     const summary = mode === "full" ? stripEvidenceReferences(generated) : generated;
     if (cancel.signal.aborted || !await reportStage('saving')) throw new SummaryCancelledError();
+    if (storeReport && summary.trim()) {
+      const startedAt = performance.now();
+      let saved = false;
+      try {
+        saved = await storeReport(summary);
+        if (!saved) throw new SummaryCancelledError();
+      } catch (error) {
+        if (error instanceof SummaryCancelledError) throw error;
+        // The browser still receives the report and saves it itself.
+      }
+      logDiagnostic(saved ? "summary_saved" : "summary_save_failed", { requestId, mode }, { durationMs: performance.now() - startedAt });
+      if (saved) {
+        await saveMeetingNotice(auth.uid, {
+          id: issueIdPattern.test(summaryOperationId) ? summaryOperationId : crypto.randomUUID(),
+          meetingId: inferredMeeting!.id, action: "full", code: SUMMARY_DONE, message: "Biên bản đã sẵn sàng.",
+        }).catch(() => logDiagnostic("summary_notice_failed", { requestId, mode }));
+      }
+      return NextResponse.json({ summary, saved });
+    }
     return await complete(summary);
 
   } catch (error: any) {

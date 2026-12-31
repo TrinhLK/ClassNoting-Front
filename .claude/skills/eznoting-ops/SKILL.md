@@ -68,6 +68,8 @@ npx wrangler rollback <version-id> --name ez-noting
 npx wrangler rollback <version-id-share> --name ez-noting-share
 ```
 
+Cloudflare không cho `ez-noting` rollback về bản trước khi có Durable Object `SummaryRunner` (31/12/2026). Muốn về trước đó: revert code nhưng giữ class `SummaryRunner`, `durable_objects` và `migrations` trong `wrangler.jsonc`, rồi build và deploy lại.
+
 Rồi `git revert` commit lỗi và push, để lần deploy sau không đưa lỗi trở lại. Rollback không hoàn tác dữ liệu Firestore hay secret.
 
 **Extension Chrome**: deploy web không phát hành extension. Chủ dự án tự tải file ZIP lên Chrome Web Store.

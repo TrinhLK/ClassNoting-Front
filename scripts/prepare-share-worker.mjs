@@ -7,6 +7,9 @@ const config = JSON.parse(await readFile(source, "utf8"));
 // Use the same release and assets as the main app, with execution near the viewer.
 // Only the public share routes are directed to this Worker.
 delete config.placement;
+// Reports are only written by the main Worker.
+delete config.durable_objects;
+delete config.migrations;
 config.name = "ez-noting-share";
 config.topLevelName = config.name;
 config.workers_dev = false;

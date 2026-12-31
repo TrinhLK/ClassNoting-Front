@@ -22,11 +22,17 @@ const fetchMock = vi.fn();
 const naming = vi.hoisted(() => ({ resolve: vi.fn() }));
 const progressUpdates = vi.hoisted(() => vi.fn(async () => {}));
 const operationActive = vi.hoisted(() => vi.fn(async () => true));
-vi.mock("@/app/lib/summary-progress-server", () => ({ updateSummaryStage: progressUpdates, isSummaryOperationActive: operationActive }));
+const saveResult = vi.hoisted(() => vi.fn());
+const saveNotice = vi.hoisted(() => vi.fn());
+vi.mock("@/app/lib/summary-progress-server", () => ({ updateSummaryStage: progressUpdates, isSummaryOperationActive: operationActive,
+  parseSummarySave: (value: unknown) => value, saveSummaryResult: saveResult }));
+vi.mock("@/app/lib/meeting-issues-server", () => ({ saveMeetingNotice: saveNotice }));
 vi.mock("@/app/lib/resolve-speaker-names", () => ({ resolveSpeakerNames: naming.resolve }));
 
 beforeEach(() => {
   progressUpdates.mockClear();
+  saveResult.mockReset().mockResolvedValue(true);
+  saveNotice.mockReset().mockResolvedValue(null);
   naming.resolve.mockReset().mockImplementation(async (_id, _uid, text) => text);
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
@@ -117,6 +123,22 @@ describe("POST /api/gemini — retry + validate (bug unknown, test logic mới)"
     expect(await res.json()).toMatchObject({ code: "SUMMARY_CANCELLED" });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(progressUpdates.mock.calls.map(call => (call as unknown[])[3])).not.toContain("failed");
+  });
+
+  it("saves the report and a notice on the server, and leaves saving to the browser when that fails", async () => {
+    fetchMock.mockImplementation(async () => Response.json({choices:[{message:{content:"Biên bản"}}]}));
+    const operation = "25e832f1-ae4d-47b9-82c6-45e6fa803b37";
+    const body = {mode:'full',sessionId:'summary-old-meeting',text:'Transcript',summaryOperationId:operation,saveSummary:{recordingSaved:false}};
+    expect(await (await POST(makeRequest(body))).json()).toEqual({ summary: "Biên bản", saved: true });
+    expect(saveResult).toHaveBeenCalledWith('old-meeting','test-user',operation,'Biên bản',{recordingSaved:false});
+    expect(saveNotice).toHaveBeenCalledWith('test-user', expect.objectContaining({ id: operation, meetingId: 'old-meeting', code: 'SUMMARY_COMPLETED' }));
+
+    saveNotice.mockClear();
+    saveResult.mockRejectedValueOnce(new Error("Firestore down"));
+    expect(await (await POST(makeRequest(body))).json()).toEqual({ summary: "Biên bản", saved: false });
+    saveResult.mockResolvedValueOnce(false);
+    expect((await POST(makeRequest(body))).status).toBe(409);
+    expect(saveNotice).not.toHaveBeenCalled();
   });
 
   it("aborts the AI call without retrying when the run is cancelled from another tab", async () => {

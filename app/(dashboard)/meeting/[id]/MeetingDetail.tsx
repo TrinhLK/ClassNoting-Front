@@ -10,7 +10,7 @@ import { db } from "@/app/lib/firebase";
 import { isActiveStatus, MEETING_STATUS } from "@/app/lib/constants";
 import { meetingExtensionSessionId } from "@/app/lib/meeting-extension";
 import { useMeetingPlayback } from "@/app/hooks/useSharedPlayback";
-import { useSummarize } from "@/app/hooks/useSummarize";
+import { useSummarize, type SummaryResult } from "@/app/hooks/useSummarize";
 import MeetingDetailState from "@/app/components/MeetingDetailState";
 import { getSummaryJob, useSummaryJob } from "@/app/lib/summary-jobs";
 
@@ -64,6 +64,8 @@ function OwnerMeetingPage({ id, user }: { id: string; user: User }) {
     }).finally(() => { reloading.current = false; });
   }, [id, user]);
 
+  const showResult = useCallback((result: SummaryResult) => setMeeting(current => current && { ...current, ...result }), []);
+
   // When this tab's summary finishes or is cancelled, show the saved result.
   const hadJob = useRef(false);
   useEffect(() => {
@@ -81,7 +83,12 @@ function OwnerMeetingPage({ id, user }: { id: string; user: User }) {
       const data = snapshot.data() as Meeting | undefined;
       if (!data || data.userId !== user.uid) return;
       if (isActiveStatus(data.status)) {
-        setMeeting(current => current && { ...current, status: data.status, summaryProgress: data.summaryProgress });
+        setMeeting(current => {
+          // A late update must not hide a report that is already on screen.
+          const shown = current?.summaryProgress;
+          if (shown?.stage === "completed" && shown.operationId === data.summaryProgress?.operationId) return current;
+          return current && { ...current, status: data.status, summaryProgress: data.summaryProgress };
+        });
         return;
       }
       const local = getSummaryJob(id);
@@ -121,12 +128,14 @@ function OwnerMeetingPage({ id, user }: { id: string; user: User }) {
     );
   }
 
-  return <OwnerMeetingContent key={transcriptRevision} meeting={meeting} user={user} />;
+  return <OwnerMeetingContent key={transcriptRevision} meeting={meeting} user={user} onSummaryResult={showResult} />;
 }
 
-function OwnerMeetingContent({ meeting, user }: { meeting: OwnerMeetingView; user: User }) {
+function OwnerMeetingContent({ meeting, user, onSummaryResult }: {
+  meeting: OwnerMeetingView; user: User; onSummaryResult: (result: SummaryResult) => void;
+}) {
   const router = useRouter();
-  const summarize = useSummarize();
+  const summarize = useSummarize(undefined, onSummaryResult);
   const [draftAudio, setDraftAudio] = useState("");
   const [draftActivity, setDraftActivity] = useState<Partial<Meeting>>();
   const sessionId = meetingExtensionSessionId(meeting);

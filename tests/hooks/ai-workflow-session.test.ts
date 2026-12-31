@@ -22,7 +22,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 beforeEach(() => {
   vi.mocked(postGemini).mockReset().mockResolvedValue({ summary: "[]" });
-  vi.mocked(requestSummary).mockReset().mockResolvedValue("Summary");
+  vi.mocked(requestSummary).mockReset().mockResolvedValue({summary:"Summary",saved:false});
   vi.mocked(updateMeetingProcess).mockClear();
   vi.mocked(getMeetingById).mockImplementation(async id => mockMeeting({ id }));
 });
@@ -81,7 +81,7 @@ it("summary and task hooks reuse meeting-scoped IDs on rerun/remount and separat
 });
 
 it("does not submit a second full report while the first is still running across hook instances", async () => {
-  let complete!: (value:string)=>void;
+  let complete!: (value:{summary:string;saved:boolean})=>void;
   vi.mocked(requestSummary).mockImplementationOnce(()=>new Promise(resolve=>{complete=resolve;}));
   const first=renderHook(()=>useSummarize());
   const second=renderHook(()=>useSummarize());
@@ -90,7 +90,7 @@ it("does not submit a second full report while the first is still running across
   await act(async()=>{running=first.result.current(meeting,"Transcript");});
   await act(async()=>{await second.result.current(meeting,"Transcript");});
   expect(requestSummary).toHaveBeenCalledTimes(1);
-  await act(async()=>{complete("Full report");await running;});
+  await act(async()=>{complete({summary:"Full report",saved:false});await running;});
   await act(async()=>{await second.result.current(meeting,"Transcript");});
   expect(requestSummary).toHaveBeenCalledTimes(2);
 });

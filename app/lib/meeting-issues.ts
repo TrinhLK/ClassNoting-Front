@@ -9,6 +9,9 @@ export const meetingActions = {
   detect_fill: "Phân tích mẫu biên bản",
 } as const;
 
+/** Notice code for a finished report; every other code is a failure. */
+export const SUMMARY_DONE = "SUMMARY_COMPLETED";
+
 export type MeetingAction = keyof typeof meetingActions;
 export type MeetingNotice = {
   id: string;

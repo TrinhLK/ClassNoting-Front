@@ -15,6 +15,8 @@ import { isBalanceEmpty, needsGeminiKey } from "../lib/ai-errors";
 import { deleteFieldValue } from "../lib/utils/firestore";
 import { beginSummaryJob, endSummaryJob, getSummaryJob, type SummaryJob } from "../lib/summary-jobs";
 import { markSummaryCancelled, readSummaryOwner } from "../lib/summary-cancel";
+import { askSummaryNotifications, notifySummaryDone } from "../lib/summary-notify";
+import { waitForServerSummary } from "../lib/summary-wait";
 
 // Requests already sent for a job, so a second click cannot start the same job twice.
 const runningJobs = new Set<string>();
@@ -32,7 +34,10 @@ function statusBeforeSummary(meeting: Meeting) {
   return meeting.status;
 }
 
-export function useSummarize(onRefresh?: () => void) {
+export type SummaryResult = Pick<Meeting, "status" | "summary" | "summaryProgress" | "summaryNeedsReview" | "errorMessage" | "summaryWordTemplate" | "summaryDocx">;
+
+/** `onResult` receives the report as soon as it arrives, before the meeting is read again. */
+export function useSummarize(onRefresh?: () => void, onResult?: (result: SummaryResult) => void) {
   const { user } = useAuth();
   const { toast } = useGlobalUI();
 
@@ -50,6 +55,7 @@ export function useSummarize(onRefresh?: () => void) {
       return;
     }
     runningJobs.add(job.operationId);
+    askSummaryNotifications();
     const { signal } = job.controller;
     const isDraft = meeting.status === MEETING_STATUS.DRAFT;
     const meetingId = meeting.id;
@@ -115,8 +121,9 @@ export function useSummarize(onRefresh?: () => void) {
     onRefresh?.();
     refreshDashboard();
 
+    let received = false;
     try {
-      const summary = await requestSummary(
+      const { summary, saved } = await requestSummary(
         transcriptText,
         meetingAiSessionId("summary", meetingId),
         templateStructure,
@@ -125,7 +132,18 @@ export function useSummarize(onRefresh?: () => void) {
         meeting.duration,
         operationId,
         signal,
+        { wordSource: wordTemplate?.wordSource, recordingSaved: isDraft },
       );
+      received = true;
+      const show = () => onResult?.({
+        status: MEETING_STATUS.COMPLETED, summary, summaryProgress: progress('completed'), summaryNeedsReview: false,
+        errorMessage: undefined, summaryWordTemplate: wordTemplate?.wordSource, summaryDocx: undefined,
+      });
+      if (saved) {
+        show();
+        notifySummaryDone(meeting);
+        return;
+      }
 
       // Another tab may have cancelled or replaced this run while the AI was writing.
       // If that check itself fails, keep the result rather than lose it.
@@ -134,6 +152,7 @@ export function useSummarize(onRefresh?: () => void) {
         return void await cancelled();
       }
 
+      show();
       await updateMeetingProcess(meetingId, {
         status: MEETING_STATUS.COMPLETED,
         ...(isDraft ? { recordingSavedAt: Date.now() } : {}),
@@ -145,7 +164,7 @@ export function useSummarize(onRefresh?: () => void) {
         errorMessage: deleteFieldValue<string>(),
       });
 
-      toast.success(`Đã tóm tắt xong cuộc họp!`);
+      notifySummaryDone(meeting);
     } catch (error: any) {
       if (signal.aborted || error.code === "SUMMARY_CANCELLED") {
         await cancelled();
@@ -154,6 +173,18 @@ export function useSummarize(onRefresh?: () => void) {
       if (error.code === "AI_MEETING_BUSY" || error.status === 409) {
         toast.info(error.message || "Cuộc họp đang được xử lý. Vui lòng đợi kết quả.");
         return;
+      }
+      // No answer from the server: it may still be writing, or may have saved the report already.
+      if (user && !error.status && !received) {
+        const outcome = await waitForServerSummary(user, meetingId, job, signal);
+        if (outcome === "done") {
+          notifySummaryDone(meeting);
+          return;
+        }
+        if (outcome === "cancelled") {
+          await cancelled();
+          return;
+        }
       }
       console.error("[summarize] failed:", {
         meetingId,
@@ -203,5 +234,5 @@ export function useSummarize(onRefresh?: () => void) {
       endSummaryJob(job);
       refreshDashboard();
     }
-  }, [user, toast, onRefresh]);
+  }, [user, toast, onRefresh, onResult]);
 }

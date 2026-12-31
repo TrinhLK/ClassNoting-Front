@@ -6,6 +6,7 @@ import { checkMeetingPremium } from "../lib/minute-client";
 import type { MeetingTemplate } from "../lib/templates";
 import { meetingTemplateInstruction } from "../lib/templates";
 import { beginSummaryJob, endSummaryJob } from "../lib/summary-jobs";
+import { askSummaryNotifications } from "../lib/summary-notify";
 
 export type MeetingTab = "transcript" | "summary" | "chat" | "participants";
 
@@ -53,6 +54,7 @@ export function useMeetingDetail(
       toast?.info("Đang tóm tắt cuộc họp này. Vui lòng đợi kết quả.");
       return;
     }
+    askSummaryNotifications();
     try {
       const full = loadFullMeeting ? await loadFullMeeting(meeting) : meeting;
       if (job.controller.signal.aborted) {

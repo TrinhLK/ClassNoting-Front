@@ -112,9 +112,10 @@ export async function POST(req: Request) {
     const failures = results.filter(r => r.status === 'rejected');
     if (failures.length > 0) {
       console.error(`Email failures: ${failures.length}/${results.length}`);
+      // SMTP messages can quote recipient addresses, so only log the error codes.
       failures.forEach((f, i) => {
         const reason = (f as PromiseRejectedResult).reason;
-        console.error(`  [${i + 1}] ${reason?.message || reason}`);
+        console.error(`  [${i + 1}] ${reason?.code || reason?.name || "unknown"}`);
       });
     }
 
@@ -125,7 +126,7 @@ export async function POST(req: Request) {
     });
 
   } catch (error) {
-    console.error("Lỗi gửi mail:", error);
+    console.error("Lỗi gửi mail:", (error as { code?: string; name?: string })?.code || (error as Error)?.name);
     return NextResponse.json({ error: "Lỗi gửi mail" }, { status: 500 });
   }
 }

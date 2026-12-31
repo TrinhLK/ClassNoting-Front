@@ -61,7 +61,9 @@ export async function postGemini(body: Record<string, unknown> & { sessionId: st
     if (!token) throw new Error("Vui lòng đăng nhập để dùng AI.");
     const response = await fetch('/api/gemini', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`,
+        // Lets the server finish and save the report even if this tab closes (worker/index.ts).
+        ...(body.saveSummary ? { 'x-summary-run': '1' } : {}) },
       body: JSON.stringify(body),
       signal: controller.signal,
     });
@@ -205,8 +207,10 @@ export const requestSummary = async (
   createdAt?: number,
   duration?: number,
   summaryOperationId?: string,
-  signal?: AbortSignal
-): Promise<string> => {
+  signal?: AbortSignal,
+  /** Lets the server store the report itself, so the result does not depend on this tab. */
+  saveSummary?: { wordSource?: import("./docx/wordTemplate").WordSource; recordingSaved?: boolean },
+): Promise<{ summary: string; saved: boolean }> => {
   try {
     const data = await postGemini({
       text: text,
@@ -218,10 +222,11 @@ export const requestSummary = async (
       duration: duration,
       timeZone: getLocalReportTimeZone(),
       summaryOperationId,
+      saveSummary,
     }, undefined, signal);
 
     if (data.summary) {
-      return data.summary;
+      return { summary: data.summary, saved: data.saved === true };
     }
 
     throw new Error("Model trả về nội dung rỗng");

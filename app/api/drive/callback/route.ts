@@ -44,7 +44,7 @@ export async function GET(request: Request) {
         const tokens = await tokenResponse.json();
 
         if (!tokenResponse.ok) {
-            console.error("Token Error", tokens);
+            console.error("Token Error", tokens?.error);
             throw new Error(tokens.error_description || 'Failed to get tokens');
         }
 

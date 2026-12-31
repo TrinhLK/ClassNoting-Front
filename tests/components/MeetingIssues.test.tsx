@@ -25,10 +25,12 @@ const notices = [
 ].map(item => ({ ...item, meetingId: "test-meeting", action: "full", message: "Nguồn họp vừa thay đổi.",
   code: "AI_SOURCE_CHANGED", createdAt: 1797811200000 }));
 
+// The bell checks once when it appears, then loads again when it is opened.
+const nothing = { items: [], nextCursor: null, readThrough: 0 };
 beforeEach(() => mock.request.mockReset());
 
 it("opens a notification, marks it read, and shows its guidance and reporting", async () => {
-  mock.request.mockResolvedValueOnce({ items: [notices[0]], nextCursor: null, readThrough: 0 })
+  mock.request.mockResolvedValueOnce(nothing).mockResolvedValueOnce({ items: [notices[0]], nextCursor: null, readThrough: 0 })
     .mockResolvedValueOnce({ readAt: notices[0].createdAt + 1 });
   render(<MeetingNotifications user={user} />);
   fireEvent.click(screen.getByRole("button", { name: "Thông báo" }));
@@ -48,13 +50,13 @@ it("opens a notification, marks it read, and shows its guidance and reporting", 
   fireEvent.click(screen.getByRole("button", { name: "Quay lại danh sách thông báo" }));
   expect(screen.queryByText("Gợi ý xử lý")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /Tóm tắt cuộc họp · CLC1.*Đã đọc/ }));
-  expect(mock.request).toHaveBeenCalledTimes(2);
+  expect(mock.request).toHaveBeenCalledTimes(3);
 });
 
 it("marks a second notification opened while the first read update is pending", async () => {
   let finishFirst!: (value: { readAt: number }) => void;
   const readAt = notices[0].createdAt + 1;
-  mock.request.mockResolvedValueOnce({ items: notices, nextCursor: null, readThrough: 0 })
+  mock.request.mockResolvedValueOnce(nothing).mockResolvedValueOnce({ items: notices, nextCursor: null, readThrough: 0 })
     .mockReturnValueOnce(new Promise(resolve => { finishFirst = resolve; }))
     .mockResolvedValueOnce({ readAt });
   render(<MeetingNotifications user={user} />);
@@ -64,14 +66,14 @@ it("marks a second notification opened while the first read update is pending", 
   fireEvent.click(screen.getByRole("button", { name: /Tóm tắt cuộc họp · CLC2.*Chưa đọc/ }));
   finishFirst({ readAt });
   expect(await screen.findByText(/ · Đã đọc/)).toBeInTheDocument();
-  expect(mock.request.mock.calls.slice(1).map(([, , init]) => JSON.parse(init.body))).toEqual([
+  expect(mock.request.mock.calls.slice(2).map(([, , init]) => JSON.parse(init.body))).toEqual([
     { ids: [id] }, { ids: [secondId] },
   ]);
 });
 
 it("marks one, several, and all notifications, including history outside the loaded page", async () => {
   const readAt = 1797811200001;
-  mock.request.mockResolvedValueOnce({ items: notices, nextCursor: thirdId, readThrough: 0 })
+  mock.request.mockResolvedValueOnce(nothing).mockResolvedValueOnce({ items: notices, nextCursor: thirdId, readThrough: 0 })
     .mockResolvedValueOnce({ readAt }).mockResolvedValueOnce({ readAt }).mockResolvedValueOnce({ readThrough: readAt });
   render(<MeetingNotifications user={user} />);
   fireEvent.click(screen.getByRole("button", { name: "Thông báo" }));
@@ -97,4 +99,14 @@ it("submits the user's description and associated failure from the meeting", asy
   const [, path, init] = mock.request.mock.lastCall!;
   expect(path).toBe("/api/meetings/test-meeting/report");
   expect(JSON.parse(init.body)).toMatchObject({ errorId: id, description: "Tóm tắt lại không thành công.", reportId: expect.any(String) });
+});
+
+it("lights the bell for a report that finished while away and links straight to the meeting", async () => {
+  const done = { ...notices[0], code: "SUMMARY_COMPLETED", message: "Biên bản đã sẵn sàng." };
+  mock.request.mockResolvedValue({ items: [done], nextCursor: null, readThrough: 0 });
+  render(<MeetingNotifications user={user} />);
+  expect(await screen.findByLabelText("Có thông báo chưa đọc")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Thông báo" }));
+  expect(await screen.findByRole("link", { name: /Đã tóm tắt xong · CLC1/ })).toHaveAttribute("href", "/meeting/test-meeting");
+  expect(screen.queryByText("Gợi ý xử lý")).toBeNull();
 });

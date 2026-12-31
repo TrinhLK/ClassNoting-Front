@@ -67,7 +67,7 @@ export async function GET(request: Request) {
 
     const error = await validateUrl(url);
     if (error) {
-        console.warn('[Proxy] Blocked:', url, '-', error);
+        console.warn('[Proxy] Blocked:', error);
         return new NextResponse(error, { status: 403 });
     }
 

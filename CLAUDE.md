@@ -123,6 +123,8 @@ uvicorn main:app --reload     # dev local (phỏng đoán lệnh, xem README)
 - **File-Processing**: `Dockerfile` khai `ARG HF_TOKEN` rồi `ENV HF_TOKEN` → token bị ghi vào layer image, trái với comment trong file.
 - **Workers Free giới hạn CPU/request**: tóm tắt dài (tới 50 phút với Qwen) phải chia phần; reverse proxy trên VPS cần timeout ≥ 300 giây và hỗ trợ streaming.
 - **Firestore/Storage rules**: chỉ có `storage.rules` trong repo, không có `firestore.rules`/`firebase.json` → rules Firestore đang chỉ nằm trên console (cần xác nhận).
+- **Tóm tắt chạy trong Durable Object** `SummaryRunner` (`worker/index.ts`): `/api/gemini` có header `x-summary-run` chạy tiếp khi người dùng đóng tab, máy chủ tự lưu biên bản và tạo thông báo (`saveSummaryResult`). Trình duyệt chỉ tự lưu khi máy chủ báo `saved: false`.
+- **Workers Logs đã bật, chỉ giữ log của app** (`invocation_logs: false`, vì URL có thể chứa mã chia sẻ). Log được lưu lại, nên không bao giờ log nội dung họp, email, URL đầy đủ hay token.
 - **Gemini chặn một số vùng edge**: `wrangler.jsonc` ghim `placement` ở `gcp:us-east4`; đừng bỏ.
 - Route `/api/upload` (Vercel Blob) còn trong source nhưng không thấy UI gọi; đừng xóa khi chưa xác minh tích hợp ngoài.
 - Có 8 test fail sẵn (30/12/2026: `AIChatModal.session` 3, `AdminAccounts` 5), không phải do thay đổi mới.
