@@ -3,10 +3,12 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AdminAccountsPage from "@/app/(dashboard)/admin/page";
+import { clearAdminAccounts, prefetchAdminAccounts, readAdminAccounts } from "@/app/lib/admin-accounts-cache";
 import { SYSTEM_ADMIN_EMAIL, SYSTEM_ADMIN_UID } from "@/app/lib/admin-identity";
 
 const state = vi.hoisted(() => ({ user: null as any }));
 vi.mock("@/app/context/AuthContext", () => ({ useAuth: () => ({ user: state.user }) }));
+vi.mock("@/app/context/GlobalUIProvider", () => ({ useGlobalUI: () => ({ confirm: vi.fn() }) }));
 const fetchMock = vi.fn();
 const minutes = { usedMs: 180_000, freeMs: 35_820_000, paidMs: 0, canUsePremium: false, unlimited: false };
 const normal = { uid: "normal", email: "normal@example.com", displayName: "Người Dùng", disabled: false,
@@ -16,6 +18,7 @@ const root = { ...normal, uid: SYSTEM_ADMIN_UID, email: SYSTEM_ADMIN_EMAIL, disp
   minutes: { ...minutes, unlimited: true, canUsePremium: true } };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 beforeEach(() => {
+  clearAdminAccounts();
   state.user = { uid: SYSTEM_ADMIN_UID, email: SYSTEM_ADMIN_EMAIL, emailVerified: true, getIdToken: async () => "root-id-token" };
   fetchMock.mockReset().mockImplementation(async () => json({ accounts: [root, normal], nextCursor: null, generatedAt: Date.now() }));
   vi.stubGlobal("fetch", fetchMock);
@@ -55,7 +58,7 @@ it("sends authenticated grants and keeps existing usage visible", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Cộng gói" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Đã cộng 3.000 phút");
   const [, options] = fetchMock.mock.calls.at(-1)!;
-  expect(options.headers.Authorization).toBe("Bearer root-id-token");
+  expect(new Headers(options.headers).get("Authorization")).toBe("Bearer root-id-token");
   expect(JSON.parse(options.body)).toEqual({ action: "grant", packs: 5, operationId: expect.any(String) });
   const row = screen.getByRole("row", { name: /Người Dùng/ });
   expect(within(row).getByText("3.597 phút")).toBeTruthy(); expect(within(row).getByText("3 phút")).toBeTruthy();
@@ -86,4 +89,44 @@ it("surfaces server denial without displaying account rows", async () => {
   render(<AdminAccountsPage />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Không có quyền quản trị.");
   expect(screen.queryByText("normal@example.com")).toBeNull();
+});
+
+it("paints prefetched data on the first render and refreshes it in the background", async () => {
+  prefetchAdminAccounts(state.user);
+  await vi.waitFor(() => expect(readAdminAccounts(SYSTEM_ADMIN_UID)).toBeTruthy());
+  let resolve!: (value: Response) => void;
+  fetchMock.mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
+  render(<AdminAccountsPage />);
+  expect(screen.getByText("Người Dùng")).toBeInTheDocument();
+  expect(screen.getByText("Tài khoản trên trang").previousElementSibling).toHaveTextContent("2");
+  await selectNormal();
+  await act(async () => resolve(json({ accounts: [root, { ...normal, displayName: "Tên Mới" }], nextCursor: null })));
+  expect(screen.getAllByText("Tên Mới")).toHaveLength(2);
+  expect(screen.getByRole("heading", { name: "Điều chỉnh hạn mức" })).toBeInTheDocument();
+});
+it("does not let a background refresh undo a grant", async () => {
+  prefetchAdminAccounts(state.user);
+  await vi.waitFor(() => expect(readAdminAccounts(SYSTEM_ADMIN_UID)).toBeTruthy());
+  let resolve!: (value: Response) => void;
+  fetchMock.mockImplementationOnce(() => new Promise<Response>(done => { resolve = done; }));
+  render(<AdminAccountsPage />); await selectNormal();
+  fetchMock.mockResolvedValueOnce(json({ uid: "normal", minutes: { ...minutes, paidMs: 36_000_000 } }));
+  await userEvent.click(screen.getByRole("button", { name: "Cộng gói" }));
+  await screen.findByText("Đã cộng 600 phút.");
+  await act(async () => resolve(json({ accounts: [root, normal], nextCursor: null })));
+  expect(within(screen.getByRole("row", { name: /Người Dùng/ })).getByText("1.197 phút")).toBeInTheDocument();
+  expect(readAdminAccounts(SYSTEM_ADMIN_UID)!.accounts[1].minutes.paidMs).toBe(36_000_000);
+});
+it("drops the stored list when the server denies the account", async () => {
+  prefetchAdminAccounts(state.user);
+  await vi.waitFor(() => expect(readAdminAccounts(SYSTEM_ADMIN_UID)).toBeTruthy());
+  fetchMock.mockResolvedValueOnce(json({ error: "Không có quyền quản trị." }, 403));
+  render(<AdminAccountsPage />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Không có quyền quản trị.");
+  expect(screen.queryByText("normal@example.com")).toBeNull();
+  expect(sessionStorage.length).toBe(0);
+});
+it("never prefetches for an ordinary account", () => {
+  prefetchAdminAccounts({ ...state.user, uid: "normal" });
+  expect(fetchMock).not.toHaveBeenCalled();
 });

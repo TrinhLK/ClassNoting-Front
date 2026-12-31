@@ -10,6 +10,7 @@ import MobileDrawer from "./MobileDrawer";
 import { useAuth } from "@/app/context/AuthContext";
 import PollingManager from "./PollingManager";
 import CommandPalette from "./CommandPalette";
+import { prefetchAdminAccounts } from "@/app/lib/admin-accounts-cache";
 
 export default function AppShell({ children, hideTopbar: hideTopbarProp = false }: { children: React.ReactNode; hideTopbar?: boolean }) {
   const pathname = usePathname();
@@ -24,6 +25,9 @@ export default function AppShell({ children, hideTopbar: hideTopbarProp = false 
       router.push("/login");
     }
   }, [user, loading, router]);
+
+  // Only does anything for the system administrator.
+  useEffect(() => { prefetchAdminAccounts(user); }, [user, pathname]);
 
   if (loading) {
     return (

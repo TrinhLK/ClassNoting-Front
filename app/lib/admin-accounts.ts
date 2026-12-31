@@ -24,18 +24,19 @@ export async function listAdminAccounts(cursor?: string, email?: string, referen
     recordingHistory: db.collection("server_recording_history").doc(user.uid),
     activity: db.collection("server_account_activity").doc(user.uid), key: db.collection("server_ai_keys").doc(user.uid),
   }));
-  const [usages, policies, activities, minutes, orders, recordingHistory, keys] = refs.length ? await Promise.all([
-    db.getAll(...refs.map(ref => ref.usage)), db.getAll(...refs.map(ref => ref.policy)),
-    db.getAll(...refs.map(ref => ref.activity)),
-    db.getAll(...refs.map(ref => ref.minutes)),
-    db.getAll(...refs.map(ref => ref.order)),
-    db.getAll(...refs.map(ref => ref.recordingHistory)),
+  // Two requests for the whole page. A Worker opens six connections at a time, so one
+  // request per account queued up and took seconds.
+  const groups = ["usage", "policy", "activity", "minutes", "order", "recordingHistory"] as const;
+  const [documents, keyDocs] = refs.length ? await Promise.all([
+    db.getAll(...groups.flatMap(group => refs.map(ref => ref[group]))),
     // Credential bytes never enter this listing path, even on the server.
-    Promise.all(refs.map(async ref => {
-      const snapshot = await ref.key.parent.where("__name__", "==", ref.key).select("removed").limit(1).get();
-      return { exists: !snapshot.empty, data: () => snapshot.docs[0]?.data() };
-    })),
-  ]) : [[], [], [], [], [], [], []];
+    // "in" takes at most 30 values: keep ADMIN_ACCOUNTS_PAGE_SIZE at or below that.
+    db.collection("server_ai_keys").where("__name__", "in", refs.map(ref => ref.key)).select("removed").get()
+      .then(snapshot => snapshot.docs),
+  ]) : [[], []];
+  const [usages, policies, activities, minutes, orders, recordingHistory] = groups.map((_, i) =>
+    documents.slice(i * refs.length, (i + 1) * refs.length));
+  const keys = new Map(keyDocs.map(doc => [doc.id, doc.data()]));
   return {
     accounts: result.users.map((user, i) => {
       const usage = usages[i].data();
@@ -48,7 +49,7 @@ export async function listAdminAccounts(cursor?: string, email?: string, referen
       return { uid: user.uid, email: user.email || "", displayName: user.displayName || "", disabled: user.disabled,
         emailVerified: user.emailVerified, isAdmin: user.uid === SYSTEM_ADMIN_UID,
         createdAt: Date.parse(user.metadata.creationTime || "") || null, lastSignInAt, lastSeenAt,
-        hasPersonalKey: keys[i].exists && keys[i].data()?.removed !== true,
+        hasPersonalKey: keys.has(user.uid) && keys.get(user.uid)?.removed !== true,
         minutes: accountMinuteBalance(user.uid, minutes[i].data(), policy?.unlimited === true),
         historicalRecordingMs: Number.isSafeInteger(historicalMs) && historicalMs >= 0 ? historicalMs : 0,
         pendingReference: order?.paidAt || order?.provider ? null : order?.reference ?? null,

@@ -22,13 +22,13 @@ export function memoryFirestore(store: Map<string, any>) {
     update: async (data: any) => put(path, { ...store.get(path), ...data }),
     create: async (data: any) => { if (store.has(path)) throw Object.assign(new Error("ALREADY_EXISTS"), { code: 6 }); put(path, data); },
   });
-  const collection = (path: string, filters: Array<[string, unknown]> = [], limit = Infinity, fields?: string[]): any => ({
+  const collection = (path: string, filters: Array<[string, unknown, string?]> = [], limit = Infinity, fields?: string[]): any => ({
     doc: (id = `doc_${++counter}`) => doc(`${path}/${id}`),
-    where: (field: string, op: string, value: unknown) => collection(path, [...filters, [field, value]], limit, fields),
+    where: (field: string, op: string, value: unknown) => collection(path, [...filters, [field, value, op]], limit, fields),
     select: (...names: string[]) => { projections.push(names); return collection(path, filters, limit, names); },
     limit: (n: number) => collection(path, filters, n, fields),
     get: async () => {
-      const keys = [...store.keys()].filter(k => k.startsWith(path + "/") && !k.slice(path.length + 1).includes("/") && filters.every(([f, v]) => f === "__name__" ? k === (v as {path:string}).path : store.get(k)[f] === v)).slice(0, limit);
+      const keys = [...store.keys()].filter(k => k.startsWith(path + "/") && !k.slice(path.length + 1).includes("/") && filters.every(([f, v, op]) => op === "in" ? (v as Array<{path:string}>).some(ref => ref.path === k) : f === "__name__" ? k === (v as {path:string}).path : store.get(k)[f] === v)).slice(0, limit);
       const docs = await Promise.all(keys.map(async k => { const snap = await doc(k).get(); return fields ? { ...snap, data: () => Object.fromEntries(fields.filter(f => f in snap.data()).map(f => [f,snap.data()[f]])) } : snap; })); return { empty: !docs.length, docs };
     },
   });

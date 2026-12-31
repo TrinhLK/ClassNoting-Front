@@ -11,13 +11,8 @@ import AdminMinuteOrders from "@/app/components/AdminMinuteOrders";
 import AdminMeetingReports from "@/app/components/AdminMeetingReports";
 import { MINUTE_PACK } from "@/app/lib/minute-plan";
 import type { MinuteBalance } from "@/app/lib/minute-plan";
+import { fetchAdminAccounts, readAdminAccounts, updateStoredAdminAccount, type AdminAccount as Account, type AdminAccountsResult as AccountsResult } from "@/app/lib/admin-accounts-cache";
 
-type Account = {
-  uid: string; email: string; displayName: string; disabled: boolean; emailVerified: boolean; isAdmin: boolean;
-  createdAt: number | null; lastSignInAt: number | null; lastSeenAt: number | null; hasPersonalKey: boolean;
-  minutes: MinuteBalance; historicalRecordingMs?: number; pendingReference: string | null;
-};
-type AccountsResult = { accounts: Account[]; nextCursor: string | null; generatedAt: number };
 const count = (n: number) => n.toLocaleString("vi-VN");
 const formatMinutes = (milliseconds: number) => {
   const seconds = Math.floor(milliseconds / 1_000);
@@ -40,6 +35,7 @@ export default function AdminAccountsPage() {
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
@@ -70,16 +66,16 @@ export default function AdminAccountsPage() {
     return body;
   }, [user]);
 
-  const load = useCallback(async (cursor: string | null = null, targetPage = 0, search?: string) => {
+  const load = useCallback(async (cursor: string | null = null, targetPage = 0, search?: string, fresh = true) => {
     if (!isSystemAdminIdentity(user)) return;
     const uid = user!.uid;
     const version = ++requestVersion.current;
-    setLoading(true); setError(""); setMessage("");
+    setLoading(true); setRefreshing(false); setError(""); setMessage("");
     try {
       const params = new URLSearchParams();
       if (cursor) params.set("cursor", cursor);
       if (search) params.set(search.includes("@") ? "email" : "reference", search);
-      const data: AccountsResult = await request(`/api/admin/accounts${params.size ? `?${params}` : ""}`);
+      const data: AccountsResult = params.size ? await request(`/api/admin/accounts?${params}`) : await fetchAdminAccounts(user!, { fresh });
       if (identityRef.current !== uid || version !== requestVersion.current) return;
       if (search) setSearchResult({ query: search.toLowerCase(), accounts: data.accounts });
       else {
@@ -100,10 +96,25 @@ export default function AdminAccountsPage() {
 
   useEffect(() => {
     setAccounts([]); setNextCursor(null); setLoaded(false); setSelectedUid(null); setError(""); setMessage("");
-    setPage(0); setCursors([null]); setSearchResult(null);
-    if (isAdmin) void load();
+    setPage(0); setCursors([null]); setSearchResult(null); setRefreshing(false);
+    const known = isAdmin && user ? readAdminAccounts(user.uid) : undefined;
+    if (known && user) {
+      // Show the list already on this device, then replace it quietly: a refresh must not
+      // block the buttons, close the open panel or undo a change made meanwhile.
+      const version = ++requestVersion.current;
+      const current = () => version === requestVersion.current;
+      setAccounts(known.accounts); setNextCursor(known.nextCursor); setLoaded(true); setLoading(false); setRefreshing(true);
+      fetchAdminAccounts(user).then(data => {
+        if (current()) { setAccounts(data.accounts); setNextCursor(data.nextCursor); }
+      }, e => {
+        if (!current()) return;
+        // A denied account loses its stored copy, and must not keep reading it here.
+        if (!readAdminAccounts(user.uid)) { setAccounts([]); setNextCursor(null); setLoaded(false); setSelectedUid(null); }
+        setError(e instanceof Error ? e.message : "Không tải được tài khoản.");
+      }).finally(() => { if (current()) setRefreshing(false); });
+    } else if (isAdmin) void load(null, 0, undefined, false);
     return () => { requestVersion.current += 1; };
-  }, [isAdmin, load]);
+  }, [isAdmin, load, user]);
   const exactSearch = searchResult?.query === query.trim().toLowerCase() ? searchResult : null;
   const canSearchAll = query.trim().includes("@") || /^EZN[A-F0-9]{12}$/i.test(query.trim());
   const visibleAccounts = exactSearch?.accounts ?? accounts;
@@ -126,6 +137,7 @@ export default function AdminAccountsPage() {
     if (!selected || selected.disabled || selected.isAdmin || loading || mutationBusy.current || !user) return;
     const target = selected;
     const uid = user.uid;
+    requestVersion.current += 1; setRefreshing(false);
     mutationBusy.current = true; setSaving(true); setError(""); setMessage("");
     try {
       const key = `${target.uid}:${Number(packs)}`;
@@ -142,6 +154,7 @@ export default function AdminAccountsPage() {
       const updateAccount = (account: Account) => account.uid !== result.uid ? account : {
         ...account, minutes: result.minutes, pendingReference: action === "approve" ? null : account.pendingReference,
       };
+      updateStoredAdminAccount(uid, updateAccount);
       setAccounts(current => current.map(updateAccount));
       setSearchResult(current => current && { ...current, accounts: current.accounts.map(updateAccount) });
       if (action === "grant") grantAttempt.current = null;
@@ -160,7 +173,7 @@ export default function AdminAccountsPage() {
     <div className="mx-auto max-w-[1440px] space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div><div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-bold text-slate-900">Quản trị hệ thống</h1><span className="inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-1 text-xs font-semibold text-primary-700"><ShieldCheck className="h-3.5 w-3.5" />Quản trị viên</span></div><p className="mt-2 text-sm text-slate-500">Tài khoản &amp; số phút ghi âm · {user?.email}</p></div>
-        <Button variant="outline" disabled={loading || saving} onClick={() => void load(cursors[page], page, exactSearch?.query)} leftIcon={<RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />}>Làm mới</Button>
+        <Button variant="outline" disabled={loading || saving} onClick={() => void load(cursors[page], page, exactSearch?.query)} leftIcon={<RefreshCw className={`h-4 w-4 ${loading || refreshing ? "animate-spin" : ""}`} />}>Làm mới</Button>
       </header>
       <AdminMeetingReports key={user?.uid} request={request} />
       <MomoQrSettings request={request} />
@@ -192,7 +205,7 @@ export default function AdminAccountsPage() {
           </table></div>
           {!filtered.length && <p className="p-8 text-center text-sm text-slate-500">{loading ? "Đang tải tài khoản…" : loaded ? "Không có tài khoản phù hợp." : "Chưa tải được dữ liệu. Bấm Làm mới để thử lại."}</p>}
           <nav aria-label="Phân trang tài khoản" className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 p-4 text-xs text-slate-500">
-            <span aria-live="polite">{exactSearch ? `${filtered.length} kết quả tra cứu` : `Trang ${page + 1} · ${filtered.length}/${accounts.length} tài khoản`}{loading && " · Đang tải…"}</span>
+            <span aria-live="polite">{exactSearch ? `${filtered.length} kết quả tra cứu` : `Trang ${page + 1} · ${filtered.length}/${accounts.length} tài khoản`}{(loading || refreshing) && " · Đang cập nhật…"}</span>
             {exactSearch ? <Button size="sm" variant="ghost" onClick={() => { setQuery(""); setSelectedUid(null); }}>Về danh sách</Button>
               : <div className="flex gap-2">
                 <Button size="sm" variant="outline" disabled={page === 0 || loading || saving} onClick={() => void load(cursors[page - 1], page - 1)}>Trang trước</Button>
